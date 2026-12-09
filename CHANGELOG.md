@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.56] - 2026-12-09
+
+### Fixed
+- **Antigravity 2.0 `/family` skill discovery & legacy migration (#10)** (`packages/cli/src/hook.mjs`, `packages/cli/bin/agy-family.mjs`, `skills/agy-family/SKILL.md`, `skills/agy-family/REFERENCE.md`):
+  - Changed the managed `/family` skill install path from `~/.gemini/skills/family/SKILL.md` to `~/.gemini/config/skills/family/SKILL.md`, which is the canonical global skills directory discovered by Antigravity 2.0 Desktop App, Antigravity CLI, and Antigravity IDE.
+  - Installing/updating automatically cleans up an older managed copy at `~/.gemini/skills/family/SKILL.md` (only when it carries the `<!-- agy-family: managed skill -->` marker, preserving any user-authored skill), and `agy-family hook status` reports a migration hint if only the legacy path is present.
+- **Zero-token `/family` `PreInvocation` hook interception & reminder compatibility (#10)** (`packages/cli/src/hook.mjs`, `packages/cli/src/version-notice.mjs`, `packages/cli/bin/agy-family.mjs`):
+  - Switched zero-token `/family` hook responses from `systemMessage.metadata.user_markdown` to `errorMessage.userMessage` with `terminationBehavior: "terminate"`, avoiding a protobuf map-walker panic (`type mismatch: cannot convert string to message`) in newer Antigravity App/CLI runtimes that previously caused the hook to fail open and fall through to the LLM.
+  - Removed the `metadata` map from non-blocking over-quota and version-lag `PreInvocation` reminders (`systemMessage` without `metadata`, `terminationBehavior: ""`), reformatted inline hook outputs as clean plain text (free of raw Markdown syntax and ANSI escapes across Desktop App, IDE, and CLI), and stripped optional UTF-8 BOM / zero-width characters from hook stdin payloads and slash inputs.
+
 ## [0.6.55] - 2026-12-09
 
 ### Added

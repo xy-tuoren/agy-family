@@ -115,7 +115,8 @@ test('two members: an offline final turn within the interval is recovered, count
   const alerts = () => db.all("SELECT kind FROM alert_log WHERE kind='quota.subscription.over'");
   assert.equal((await alerts()).length, 0);
   const slash = await handlePreInvocation({ lastUserInput: '/family', invocationNum: 0 }, { home, fetchFn: fetchBoard });
-  assert.match(slash.injectSteps[0].systemMessage.metadata.user_markdown, /待核对.*8 个百分点/);
+  assert.equal(slash.terminationBehavior, 'terminate');
+  assert.match(slash.injectSteps[0].errorMessage.userMessage, /待核对.*8 个百分点/);
 
   await drain();
   const done = await board();

@@ -84,7 +84,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.55';
+const CLI_VERSION = '0.6.56';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -560,7 +560,7 @@ async function runHookCommand(eventArg) {
     for await (const chunk of process.stdin) {
       raw += chunk;
     }
-    const trimmed = raw.trim();
+    const trimmed = raw.replace(/^\uFEFF/, '').trim();
     let payload = {};
     if (trimmed) {
       try {
@@ -939,7 +939,12 @@ async function main() {
     const tapStatus = inspectStatusLineTap();
     console.log(`Antigravity /family Integration:`);
     console.log(`  Hook       : ${status.hookInstalled ? (status.hookEnabled ? 'enabled' : 'disabled') : 'not installed'} (${status.hooksFile})`);
-    console.log(`  Skill      : ${status.skillInstalled ? 'installed' : 'not installed'} (${status.skillFile})`);
+    const skillLabel = status.skillInstalled
+      ? `installed (${status.skillFile})`
+      : status.legacySkillInstalled
+        ? `legacy path only (${status.legacySkillFile}) — run "agy-family hook on" to migrate to ${status.skillFile}`
+        : `not installed (${status.skillFile})`;
+    console.log(`  Skill      : ${skillLabel}`);
     console.log(
       `  statusLine : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained' : 'standalone'})` : 'not installed'}`,
     );

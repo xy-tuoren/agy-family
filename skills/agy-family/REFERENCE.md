@@ -14,7 +14,7 @@ Detailed command reference, deployment alternatives, multi-group management, quo
 - `agy-family status [--period today|7d|cycle|30d] [--group <name|index>] [--url <url>] [--view-key <key>]` — Print family leaderboard and personal quota progress in terminal.
 - `agy-family audit` — Print the exact last uploaded JSON payload (`~/.config/agy-family/last-payload.json`).
 - `agy-family pricing [sync]` — Inspect or refresh the 3-tier pricing table (`customPricing` > live `models.dev` / `litellm` cache > built-in rates).
-- `agy-family hook [on|off|status]` — Enable, disable, or inspect the built-in `/family` slash command (`~/.gemini/skills/family/SKILL.md`) and Antigravity `PreInvocation` / `Stop` hooks (`~/.gemini/config/hooks.json`).
+- `agy-family hook [on|off|status]` — Enable, disable, or inspect the built-in `/family` slash command (`~/.gemini/config/skills/family/SKILL.md`) and Antigravity `PreInvocation` / `Stop` hooks (`~/.gemini/config/hooks.json`).
 - `agy-family update [--server]` — Upgrade `agy-family` globally via npm, refresh hooks & `/family` skill, and with `--server` also redeploy the active Cloudflare board.
 - `agy-family leave` — Disconnect this device and delete the local member token and member sync caches.
 - `agy-family uninstall [--purge-hosts]` — Remove hooks, `/family` skill, and local member credentials cleanly (preserves saved hosted-board `host.json`/`hosts.json` admin keys unless `--purge-hosts` is passed).

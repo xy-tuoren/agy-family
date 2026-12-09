@@ -48,7 +48,7 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
    agy-family status --period 7d
    agy-family open
    ```
-3. Inside Antigravity IDE or `agy` CLI chat, `/family` is auto-registered as a built-in zero-token slash command (`~/.gemini/skills/family/SKILL.md` + `PreInvocation` hook in `~/.gemini/config/hooks.json`; run `agy-family hook on` anytime to enable/refresh):
+3. Inside Antigravity App (2.0), IDE, or `agy` CLI chat, `/family` is auto-registered as a built-in zero-token slash command (`~/.gemini/config/skills/family/SKILL.md` + `PreInvocation` hook in `~/.gemini/config/hooks.json`; run `agy-family hook on` anytime to enable/refresh):
    `/family`, `/family 7d`, `/family cycle`, `/family 30d`, `/family ls`, `/family open`, `/family sync`, `/family audit`, `/family join`, `/family leave`, `/family help`.
    Natural-language follow-ups (e.g. `/family invite Alice` or `/family why did usage spike?`) automatically pass through to the AI agent with this skill loaded.
 

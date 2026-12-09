@@ -127,9 +127,11 @@ test('both join commands preserve private offsets across token rotations and res
   const add = (input) => db.prepare('INSERT INTO steps VALUES (15, 3, ?)').run(makeStepMetadata({ tsMs, input }));
   const total = async (id) => (await server.db.get('SELECT SUM(input_tokens) AS n FROM usage_buckets WHERE member_id = ?', [id])).n;
   const joinViaHook = async (invite) => {
-    const input = JSON.stringify({ lastUserInput: `/family join ${invite}`, invocationNum: 0 });
+    const input = '\uFEFF' + JSON.stringify({ lastUserInput: `/family join ${invite}`, invocationNum: 0 });
     const { stdout } = await runCli(home, origin, ['hook-run', 'pre-invocation'], input);
-    assert.match(JSON.parse(stdout).injectSteps[0].systemMessage.metadata.user_markdown, /已加入家庭组/);
+    const parsed = JSON.parse(stdout);
+    assert.equal(parsed.terminationBehavior, 'terminate');
+    assert.match(parsed.injectSteps[0].errorMessage.userMessage, /已加入家庭组/);
   };
   active(email);
   add(100);

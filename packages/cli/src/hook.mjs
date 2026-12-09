@@ -1,7 +1,8 @@
-// Antigravity IDE + CLI native integration for agy-family:
-// - Global `/family` Skill (~/.gemini/skills/family/SKILL.md)
-// - PreInvocation hook: intercepts bare `/family` commands with 0 tokens (inline Markdown)
-//   and optionally shows a gentle non-blocking reminder if the member is over their agreed cap.
+// Antigravity App (2.0) + IDE + CLI native integration for agy-family:
+// - Global `/family` Skill (~/.gemini/config/skills/family/SKILL.md)
+// - PreInvocation hook: intercepts bare `/family` commands with 0 tokens (via errorMessage + terminate,
+//   avoiding systemMessage.metadata map fields that trigger Antigravity's proto_utils panic)
+//   and optionally injects a throttled non-blocking reminder if over cap or outdated.
 // - Stop hook: triggers a detached, throttled background delta sync right after each turn.
 
 import { manualRecoveryGuide } from '../../core/src/version-recovery.mjs';
@@ -42,7 +43,8 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.55';
+export const HOOK_CLIENT_VERSION = '0.6.56';
+const MANAGED_SKILL_MARKER = '<!-- agy-family: managed skill -->';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
 const LOCK_CHECK_TTL_LOCKED_MS = 15 * 1000;
@@ -96,11 +98,29 @@ export function agyHooksPath(home = homedir()) {
 }
 
 export function agySkillDir(home = homedir()) {
-  return join(home, '.gemini', 'skills', 'family');
+  return join(home, '.gemini', 'config', 'skills', 'family');
 }
 
 export function agySkillPath(home = homedir()) {
   return join(agySkillDir(home), 'SKILL.md');
+}
+
+export function legacyAgySkillDir(home = homedir()) {
+  return join(home, '.gemini', 'skills', 'family');
+}
+
+export function legacyAgySkillPath(home = homedir()) {
+  return join(legacyAgySkillDir(home), 'SKILL.md');
+}
+
+function isManagedSkillDir(dir) {
+  const file = join(dir, 'SKILL.md');
+  if (!existsSync(file)) return false;
+  try {
+    return readFileSync(file, 'utf8').includes(MANAGED_SKILL_MARKER);
+  } catch {
+    return false;
+  }
 }
 
 const ALLOWED_HOOK_EVENTS = new Set(['pre-invocation', 'stop', 'statusline']);
@@ -144,6 +164,13 @@ export function installAntigravityIntegration({
   mkdirSync(dirname(skillFile), { recursive: true });
   writeFileSync(skillFile, FAMILY_SKILL_MD, 'utf8');
 
+  const legacyDir = legacyAgySkillDir(home);
+  let migratedLegacySkill = false;
+  if (legacyDir !== agySkillDir(home) && isManagedSkillDir(legacyDir)) {
+    rmSync(legacyDir, { recursive: true, force: true });
+    migratedLegacySkill = true;
+  }
+
   const hooksFile = agyHooksPath(home);
   const { data, error } = readHooksFile(hooksFile);
   if (error) {
@@ -171,12 +198,13 @@ export function installAntigravityIntegration({
   };
   writeJsonAtomic(hooksFile, nextHooks);
 
-  return { hooksFile, skillFile, installed: true };
+  return { hooksFile, skillFile, migratedLegacySkill, installed: true };
 }
 
 export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
   const hooksFile = agyHooksPath(home);
   const skillDir = agySkillDir(home);
+  const legacyDir = legacyAgySkillDir(home);
 
   cancelPendingSync(home);
   let removedHook = false;
@@ -193,6 +221,10 @@ export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
     rmSync(skillDir, { recursive: true, force: true });
     removedSkill = true;
   }
+  if (legacyDir !== skillDir && isManagedSkillDir(legacyDir)) {
+    rmSync(legacyDir, { recursive: true, force: true });
+    removedSkill = true;
+  }
 
   return { hooksFile, skillDir, removedHook, removedSkill };
 }
@@ -200,17 +232,21 @@ export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
 export function inspectAntigravityIntegration({ home = homedir() } = {}) {
   const hooksFile = agyHooksPath(home);
   const skillFile = agySkillPath(home);
+  const legacySkillFile = legacyAgySkillPath(home);
   const { data, error } = readHooksFile(hooksFile);
   const entry = !error && data ? data[FAMILY_HOOK_NAME] : null;
   const hookInstalled = Boolean(entry && typeof entry === 'object');
   const hookEnabled = hookInstalled && entry.enabled !== false;
   const skillInstalled = existsSync(skillFile);
+  const legacySkillInstalled = existsSync(legacySkillFile);
   return {
     hooksFile,
     skillFile,
+    legacySkillFile,
     hookInstalled,
     hookEnabled,
     skillInstalled,
+    legacySkillInstalled,
     parseError: error,
   };
 }
@@ -247,7 +283,7 @@ function tokenize(input) {
 }
 
 export function parseFamilySlashCommand(rawInput) {
-  const trimmed = String(rawInput || '').trim();
+  const trimmed = String(rawInput || '').replace(/[\uFEFF\u200B-\u200D]/g, '').trim();
   if (!trimmed) return null;
   const tokens = tokenize(trimmed);
   if (!tokens || tokens.length === 0) return null;
@@ -309,15 +345,6 @@ function fmtUsd(n) {
 function numSafe(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? Math.round(n * 10) / 10 : fallback;
-}
-
-function sanitizeMdInline(val, maxLen = 80) {
-  return String(val ?? '')
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/[\x00-\x1f\x7f]+/g, ' ')
-    .replace(/[\\|`*_[\]<>#]/g, (ch) => `\\${ch}`)
-    .trim()
-    .slice(0, maxLen);
 }
 
 function makeBar(pct, width = 10) {
@@ -488,15 +515,16 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
   return activeSnap;
 }
 
-function buildZeroTokenMarkdownResponse(markdown, plainSummary = 'Displayed agy-family output to user.') {
+function buildZeroTokenResponse(text) {
+  // Use errorMessage + terminate (with NO systemMessage.metadata map):
+  // - Antigravity's proto walker panics on non-empty systemMessage.metadata maps and fails open.
+  // - errorMessage.userMessage is displayed directly to the user without entering LLM context
+  //   (preventing indirect prompt injection from remote board titles/member names) and uses 0 tokens.
   return {
     injectSteps: [
       {
-        systemMessage: {
-          systemMessage: plainSummary,
-          metadata: {
-            user_markdown: markdown,
-          },
+        errorMessage: {
+          userMessage: String(text || '').trim(),
         },
       },
     ],
@@ -504,15 +532,16 @@ function buildZeroTokenMarkdownResponse(markdown, plainSummary = 'Displayed agy-
   };
 }
 
-function buildGentleReminderResponse(markdown) {
+function buildGentleReminderResponse(text) {
+  // Omit systemMessage.metadata (non-empty map triggers Antigravity's proto_utils panic)
+  // and avoid errorMessage here so non-blocking reminders never fail non-interactive `-p` runs.
+  const clean = sanitizePlainInline(text, 400);
+  if (!clean) return {};
   return {
     injectSteps: [
       {
         systemMessage: {
-          systemMessage: '',
-          metadata: {
-            user_markdown: markdown,
-          },
+          systemMessage: clean,
         },
       },
     ],
@@ -545,20 +574,20 @@ function fmtResetCdShort(ms) {
   return remH > 0 ? `${d}d${remH}h` : `${d}d`;
 }
 
-function formatStatusMarkdown(board, cfg) {
-  const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || sanitizeMdInline(board.period, 20);
+function formatStatusText(board, cfg) {
+  const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || sanitizePlainInline(board.period, 20);
   const s = board.summary || {};
   const mq = board.masterSubscriptionQuota;
   const masterLine = mq && mq.configured
     ? (() => {
         const g = mq.gemini || {};
         const tp = mq.thirdParty || {};
-        const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `\`${numSafe(pct)}%\`${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '`—`');
-        const tier = mq.planTier ? ` (${sanitizeMdInline(mq.planTier, 40)})` : '';
-        return `**主号订阅额度${tier}**：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | Claude 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
+        const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `${numSafe(pct)}%${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '—');
+        const tier = mq.planTier ? ` (${sanitizePlainInline(mq.planTier, 40)})` : '';
+        return `主号订阅额度${tier}：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | Claude 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
       })()
     : '';
-  const summaryLine = `**家庭组总览**：在线 \`${numSafe(s.onlineCount)}/${numSafe(s.memberCount)}\`（上限 ${numSafe(s.maxMembers || 6)} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
+  const summaryLine = `家庭组总览：在线 ${numSafe(s.onlineCount)}/${numSafe(s.memberCount)}（上限 ${numSafe(s.maxMembers || 6)} 人） · 按百分比份额核算（折算参考 ${fmtUsd(s.totalUsd)}）`;
 
   const pendingNotices = (s.quotaWindows || [])
     .filter((w) => w.status === 'pending' && (w.reason === 'no-matching-usage' || String(w.pool || '').endsWith('weekly')))
@@ -570,22 +599,21 @@ function formatStatusMarkdown(board, cfg) {
     });
 
   const lines = [
-    `### ${sanitizeMdInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
+    `${sanitizePlainInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel} (0 tokens)`,
     '',
-    ...(masterLine ? [masterLine, ''] : []),
+    ...(masterLine ? [masterLine] : []),
     summaryLine,
     ...pendingNotices,
     '',
-    '| 家庭成员 | 状态 | 分配份额与进度 | 已上报用量占比 | Tokens / 步数 |',
-    '| :--- | :--- | :--- | ---: | ---: |',
+    '家庭成员：',
   ];
 
   for (const m of board.members || []) {
     const badges = [];
     if (m.role === 'manager') badges.push('主号');
     if (cfg?.memberId && m.id === cfg.memberId) badges.push('我');
-    const safeName = sanitizeMdInline(m.name, 40) || 'member';
-    const nameStr = badges.length ? `**${safeName}** (${badges.join('·')})` : safeName;
+    const safeName = sanitizePlainInline(m.name, 40) || 'member';
+    const nameStr = badges.length ? `${safeName} (${badges.join('·')})` : safeName;
     const qPct = numSafe(m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100));
     const qUsed = numSafe(m.quotaUsedPct ?? (qPct > 0 ? Math.round(((Number(m.sharePct) || 0) / qPct) * 1000) / 10 : 0));
     const qStatus = m.quotaStatus || 'ok';
@@ -598,14 +626,18 @@ function formatStatusMarkdown(board, cfg) {
     const lockBadge = m.lock?.locked ? ' · 🔒已锁定' : '';
     const statusStr =
       (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + lockBadge + acctBadge;
-    const progress = qStatus === 'pending' ? `待核对（分配 ${qPct}%）` : `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
-    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${numSafe(m.sharePct)}%** | ${numSafe(m.usedTokens)} / ${numSafe(m.steps)} |`);
+    const progress = qStatus === 'pending' ? `待核对（分配 ${qPct}%）` : `${makeBar(Math.min(100, qUsed))} 份额 ${qPct}%`;
+    lines.push(`- ${nameStr} | ${statusStr} | ${progress} | 占比 ${numSafe(m.sharePct)}% | ${numSafe(m.usedTokens)} / ${numSafe(m.steps)}`);
   }
 
+  const deviceLines = [];
   for (const m of board.members || []) {
     for (const dev of m.recentDevices || []) {
-      lines.push(`\n${sanitizeMdInline(m.name, 40)} ${sanitizeMdInline(dev.tag, 12)} · 用量同步至 ${dev.usageThroughAt ? new Date(dev.usageThroughAt).toLocaleString() : '未知'}`);
+      deviceLines.push(`- ${sanitizePlainInline(m.name, 40)} ${sanitizePlainInline(dev.tag, 12)} · 用量同步至 ${dev.usageThroughAt ? new Date(dev.usageThroughAt).toLocaleString() : '未知'}`);
     }
+  }
+  if (deviceLines.length > 0) {
+    lines.push('', '设备同步：', ...deviceLines);
   }
   const link = boardLinkFromConfig(cfg);
   if (link) {
@@ -620,7 +652,7 @@ function formatStatusMarkdown(board, cfg) {
   if (verNotice) {
     lines.push('', verNotice);
   }
-  lines.push('', '`命令：/family [today|7d|cycle|30d] · /family ls · /family open · /family sync · /family audit`');
+  lines.push('', '命令：/family [today|7d|cycle|30d] · /family ls · /family open · /family sync · /family audit');
   return lines.join('\n');
 }
 
@@ -721,12 +753,12 @@ export async function handlePreInvocation(
     if (isQuotaOver) {
       const detail =
         member.quotaMode === 'subscription'
-          ? `本轮周额度已用个人限额 \`${numSafe(member.quotaUsedPct)}%\`（占总池 \`${numSafe(member.poolUsedPct)}%\` / 分配份额 \`${numSafe(member.quotaPct)}%\`）`
+          ? `本轮周额度已用个人限额 ${numSafe(member.quotaUsedPct)}%（占总池 ${numSafe(member.poolUsedPct)}% / 分配份额 ${numSafe(member.quotaPct)}%）`
           : member.quotaMode === 'pool'
-            ? `个人池份额已用 \`${numSafe(member.quotaUsedPct)}%\`（分配份额 \`${numSafe(member.quotaPct)}%\`）`
-            : `今日组内占比 \`${numSafe(member.sharePct)}%\`（分配份额 \`${numSafe(member.quotaPct)}%\`）`;
+            ? `个人池份额已用 ${numSafe(member.quotaUsedPct)}%（分配份额 ${numSafe(member.quotaPct)}%）`
+            : `今日组内占比 ${numSafe(member.sharePct)}%（分配份额 ${numSafe(member.quotaPct)}%）`;
       return buildGentleReminderResponse(
-        `> **agy-family 提醒**：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
+        `agy-family 提醒：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 /family 查看详情${link ? ` · ${link}` : ''}。`,
       );
     }
     const reasonMap = { daily: '今日', weekly: '近 7 天', cycle: '本周期' };
@@ -750,22 +782,22 @@ export async function handlePreInvocation(
           ? member.cyclePct
           : member.dailyPct;
     return buildGentleReminderResponse(
-      `> **agy-family 提醒**：你已达到${scope}约定上限（\`${fmtUsd(used)} / ${fmtUsd(cap)}\`，\`${numSafe(pct)}%\`），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
+      `agy-family 提醒：你已达到${scope}约定上限（${fmtUsd(used)} / ${fmtUsd(cap)}，${numSafe(pct)}%），建议错峰或节流以照顾家庭组共享额度。输入 /family 查看详情${link ? ` · ${link}` : ''}。`,
     );
   }
 
   if (cmd.kind === 'help') {
-    return buildZeroTokenMarkdownResponse(
+    return buildZeroTokenResponse(
       [
-        '### `/family` 指令速查 *(0 tokens)*',
+        '/family 指令速查 (0 tokens)',
         '',
-        '- `/family` 或 `/family 7d` / `/family cycle` / `/family 30d` — 查看家庭组用量排行与主号订阅余量',
-        '- `/family ls` — 一览本机管理与加入的所有家庭组（网址、主号、成员与当前账号）',
-        '- `/family open [组名或序号]` — 生成一次性免密登录链接打开网页看板（无需密码）',
-        '- `/family sync` 或 `/family sync --full` — 立即增量/全量同步本机 IDE + CLI 用量',
-        '- `/family audit` — 查看最近一次上报的脱敏 JSON（隐私审计）',
-        '- `/family join agyfam://join?d=...` — 粘贴邀请码加入或切换家庭组',
-        '- `/family leave` — 退出家庭组并删除本地凭证',
+        '- /family 或 /family 7d / /family cycle / /family 30d — 查看家庭组用量排行与主号订阅余量',
+        '- /family ls — 一览本机管理与加入的所有家庭组（网址、主号、成员与当前账号）',
+        '- /family open [组名或序号] — 生成一次性免密登录链接打开网页看板（无需密码）',
+        '- /family sync 或 /family sync --full — 立即增量/全量同步本机 IDE + CLI 用量',
+        '- /family audit — 查看最近一次上报的脱敏 JSON（隐私审计）',
+        '- /family join agyfam://join?d=... — 粘贴邀请码加入或切换家庭组',
+        '- /family leave — 退出家庭组并删除本地凭证',
       ].join('\n'),
     );
   }
@@ -777,55 +809,55 @@ export async function handlePreInvocation(
     const mCfg = readMasterConfig({ home });
     const tapSt = inspectStatusLineTap({ home });
 
-    const lines = ['### `agy-family` 家庭组与账号总览 *(0 tokens)*', ''];
+    const lines = ['agy-family 家庭组与账号总览 (0 tokens)', ''];
     lines.push(
-      `**本机当前 Antigravity 账号**：${localAcct ? `\`${localAcct.maskedEmail}\` (${localAcct.source})` : '未检测到本地登录'}`,
+      `本机当前 Antigravity 账号：${localAcct ? `${localAcct.maskedEmail} (${localAcct.source})` : '未检测到本地登录'}`,
     );
     lines.push('');
 
-    lines.push(`#### 🏠 我管理的家庭组（${reg.hosts.length}）`);
+    lines.push(`🏠 我管理的家庭组（${reg.hosts.length}）`);
     if (reg.hosts.length === 0) {
-      lines.push('- 暂无（终端运行 `agy-family deploy --self` 可一键免费部署家庭组看板）');
+      lines.push('- 暂无（终端运行 agy-family deploy --self 可一键免费部署家庭组看板）');
     } else {
       reg.hosts.forEach((h, idx) => {
-        const activeBadge = h.id === reg.active ? ' `当前默认`' : '';
+        const activeBadge = h.id === reg.active ? ' [当前默认]' : '';
         lines.push(
-          `- **[${idx + 1}] ${h.id}**（${h.boardTitle || 'Antigravity 家庭组'}）${activeBadge} — ${h.url || '(未知)'}`,
+          `- [${idx + 1}] ${sanitizePlainInline(h.id, 40)}（${sanitizePlainInline(h.boardTitle || 'Antigravity 家庭组', 60)}）${activeBadge} — ${h.url || '(未知)'}`,
         );
       });
     }
     lines.push('');
 
-    lines.push('#### 👥 我加入的家庭组');
+    lines.push('👥 我加入的家庭组');
     if (!cfgLocal?.url) {
-      lines.push('- 暂未加入（执行 `/family join agyfam://join?d=...` 加入家庭组）');
+      lines.push('- 暂未加入（执行 /family join agyfam://join?d=... 加入家庭组）');
     } else {
       const joinedUrl = String(cfgLocal.url).replace(/\/+$/, '');
       const sameIdx = reg.hosts.findIndex((h) => h.url === joinedUrl);
-      const sameNote = sameIdx >= 0 ? ` *(同我管理的家庭组 [${sameIdx + 1}] ${reg.hosts[sameIdx].id})*` : '';
+      const sameNote = sameIdx >= 0 ? ` (同我管理的家庭组 [${sameIdx + 1}] ${sanitizePlainInline(reg.hosts[sameIdx].id, 40)})` : '';
       let acctNote = '';
       if (cfgLocal.expectedEmailHash) {
         if (localAcct?.emailHash) {
           acctNote =
             localAcct.emailHash === cfgLocal.expectedEmailHash
-              ? ' · `✓ 账号匹配`'
-              : ' · `⚠ 账号不匹配（暂停上报）`';
+              ? ' · ✓ 账号匹配'
+              : ' · ⚠ 账号不匹配（暂停上报）';
         } else {
           acctNote = ' · 已绑定 SHA-256 邮箱';
         }
       }
       lines.push(
-        `- **${cfgLocal.boardTitle || joinedUrl}**${sameNote} — ${joinedUrl}`,
+        `- ${sanitizePlainInline(cfgLocal.boardTitle || joinedUrl, 80)}${sameNote} — ${joinedUrl}`,
       );
-      lines.push(`  - 成员：**${cfgLocal.memberName || '(已绑定)'}**${acctNote}`);
+      lines.push(`  成员：${sanitizePlainInline(cfgLocal.memberName || '(已绑定)', 40)}${acctNote}`);
     }
     lines.push('');
 
     lines.push(
-      `**主号余量采集**：${mCfg ? `\`${mCfg.maskedEmail || '已绑定'}\`（${tapSt.installed ? (tapSt.chained ? '已激活 · 链式共存' : '已激活 · 独立') : '未安装 statusLine'}）` : '未绑定'}`,
+      `主号余量采集：${mCfg ? `${mCfg.maskedEmail || '已绑定'}（${tapSt.installed ? (tapSt.chained ? '已激活 · 链式共存' : '已激活 · 独立') : '未安装 statusLine'}）` : '未绑定'}`,
     );
-    lines.push('', '`终端完整实时详情：agy-family ls · 切换默认家庭组：agy-family host use <组名或序号>`');
-    return buildZeroTokenMarkdownResponse(lines.join('\n'));
+    lines.push('', '终端完整实时详情：agy-family ls · 切换默认家庭组：agy-family host use <组名或序号>');
+    return buildZeroTokenResponse(lines.join('\n'));
   }
 
   if (cmd.kind === 'join') {
@@ -834,11 +866,11 @@ export async function handlePreInvocation(
       const syncOut = syncRunner
         ? await syncRunner({ cfg: nextCfg, fullSync: true, home })
         : await runHeadlessSync({ cfg: nextCfg, fullSync: true, home, fetchFn });
-      return buildZeroTokenMarkdownResponse(
-        `✅ 已加入家庭组 **${nextCfg.boardTitle || nextCfg.url}**（成员：**${nextCfg.memberName || '已绑定'}**），并完成首次同步（\`${syncOut?.acceptedBuckets ?? 0}\` 个小时桶）。\n\n输入 \`/family\` 查看家庭组实时看板。`,
+      return buildZeroTokenResponse(
+        `✅ 已加入家庭组 ${sanitizePlainInline(nextCfg.boardTitle || nextCfg.url, 80)}（成员：${sanitizePlainInline(nextCfg.memberName || '已绑定', 40)}），并完成首次同步（${syncOut?.acceptedBuckets ?? 0} 个小时桶）。\n\n输入 /family 查看家庭组实时看板。`,
       );
     } catch (err) {
-      return buildZeroTokenMarkdownResponse(`❌ 加入失败：${err?.message || err}`);
+      return buildZeroTokenResponse(`❌ 加入失败：${sanitizePlainInline(err?.message || err, 200)}`);
     }
   }
 
@@ -849,18 +881,18 @@ export async function handlePreInvocation(
     if (existsSync(lockStatePath)) rmSync(lockStatePath, { force: true });
     rmSync(join(clientConfigDir(home), 'family-quota-auth.json'), { force: true });
     rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
-    return buildZeroTokenMarkdownResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
+    return buildZeroTokenResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
   }
 
   if (cmd.kind === 'audit') {
     const last = readJsonSafe(lastPayloadPath);
     if (!last) {
-      return buildZeroTokenMarkdownResponse('尚未同步过数据。先执行 `/family sync` 后即可查看最近一次上报的脱敏 JSON。');
+      return buildZeroTokenResponse('尚未同步过数据。先执行 /family sync 后即可查看最近一次上报的脱敏 JSON。');
     }
     const preview = JSON.stringify(last, null, 2);
     const trimmed = preview.length > 3500 ? `${preview.slice(0, 3500)}\n... (已截断，完整内容请运行 agy-family audit)` : preview;
-    return buildZeroTokenMarkdownResponse(
-      `### 最近一次上报原始 JSON（隐私审计 · 0 tokens）\n\n\`\`\`json\n${trimmed}\n\`\`\``,
+    return buildZeroTokenResponse(
+      `最近一次上报原始 JSON（隐私审计 · 0 tokens）：\n\n${trimmed}`,
     );
   }
 
@@ -872,8 +904,8 @@ export async function handlePreInvocation(
     if (cmd.group) {
       targetHost = resolveHostEntry(cmd.group, { home });
       if (!targetHost) {
-        return buildZeroTokenMarkdownResponse(
-          `❌ 未找到名为 \`${cmd.group}\` 的家庭组。输入 \`/family ls\` 查看所有已记录的家庭组。`,
+        return buildZeroTokenResponse(
+          `❌ 未找到名为 ${sanitizePlainInline(cmd.group, 40)} 的家庭组。输入 /family ls 查看所有已记录的家庭组。`,
         );
       }
     } else if (!cmd.joined) {
@@ -886,8 +918,8 @@ export async function handlePreInvocation(
     const openToken = saved.token;
 
     if (!openUrl || (!openToken && !openAdminKey)) {
-      return buildZeroTokenMarkdownResponse(
-        '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
+      return buildZeroTokenResponse(
+        '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n/family join agyfam://join?d=...',
       );
     }
     try {
@@ -900,11 +932,11 @@ export async function handlePreInvocation(
         fetchFn,
       });
       const roleNote = ticketRes.scope === 'admin' ? '管理员免密会话' : '成员免密会话';
-      return buildZeroTokenMarkdownResponse(
-        `### 一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 \`agy-family open${cmd.group ? ` ${cmd.group}` : ''}\` 自动拉起浏览器。`,
+      return buildZeroTokenResponse(
+        `一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）：\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 agy-family open${cmd.group ? ` ${sanitizePlainInline(cmd.group, 40)}` : ''} 自动拉起浏览器。`,
       );
     } catch (err) {
-      return buildZeroTokenMarkdownResponse(`❌ 无法签发一次性登录票据：${err?.message || err}`);
+      return buildZeroTokenResponse(`❌ 无法签发一次性登录票据：${sanitizePlainInline(err?.message || err, 200)}`);
     }
   }
 
@@ -920,13 +952,13 @@ export async function handlePreInvocation(
           adminKey: effectiveAdminKey,
           fetchFn,
         });
-        return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, { url: effectiveUrl }));
+        return buildZeroTokenResponse(formatStatusText(board, { url: effectiveUrl }));
       } catch (err) {
-        return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${effectiveUrl}）：${err?.message || err}`);
+        return buildZeroTokenResponse(`❌ 无法拉取家庭组看板（${effectiveUrl}）：${sanitizePlainInline(err?.message || err, 200)}`);
       }
     }
-    return buildZeroTokenMarkdownResponse(
-      '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
+    return buildZeroTokenResponse(
+      '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n/family join agyfam://join?d=...',
     );
   }
 
@@ -943,26 +975,26 @@ export async function handlePreInvocation(
       });
       const verSuffix = verNotice ? `\n\n${verNotice}` : '';
       if (res?.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
-        return buildZeroTokenMarkdownResponse(
-          `⏸ **已切换至非家庭组 Google 账号**：本轮对话增量已自动排除免计，不会计入家庭组看板（切回家庭组绑定账号后自动恢复同步）。${verSuffix}`,
+        return buildZeroTokenResponse(
+          `⏸ 已切换至非家庭组 Google 账号：本轮对话增量已自动排除免计，不会计入家庭组看板（切回家庭组绑定账号后自动恢复同步）。${verSuffix}`,
         );
       }
-      const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
+      const acctSuffix = m.accountStatus === 'verified' ? ' · ✓ 家庭组号' : '';
       const quotaDetail = m.quotaStatus === 'pending' ? '个人份额待核对' :
         m.quotaMode === 'subscription'
-          ? `本轮周限额估算已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
-          : `今日占比 \`${numSafe(m.sharePct)}%\`（分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
+          ? `本轮周限额估算已用 ${numSafe(m.quotaUsedPct)}%（占总池 ${numSafe(m.poolUsedPct)}% / 分配份额 ${numSafe(m.quotaPct ?? 100)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
+          : `今日占比 ${numSafe(m.sharePct)}%（分配份额 ${numSafe(m.quotaPct ?? 100)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`;
       const lockSuffix = isEffectiveLockActive(m.lock, now)
-        ? `\n\n🔒 **客户端锁定生效中**：${m.lock.source === 'manual' ? '管理员已手动锁定' : '已触发超额自动锁定'}${m.lock.reason ? `（${sanitizeMdInline(m.lock.reason, 120)}）` : ''}。`
+        ? `\n\n🔒 客户端锁定生效中：${m.lock.source === 'manual' ? '管理员已手动锁定' : '已触发超额自动锁定'}${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}。`
         : '';
-      return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}${lockSuffix}${verSuffix}${res?.expiredBucketCount ? '\n\n' + expiredUsageNotice(res.expiredBucketCount) : ''}${res?.lowerBoundBucketCount ? '\n\n' + recoveryLimitNotice(res.lowerBoundBucketCount) : ''}`,
+      return buildZeroTokenResponse(
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} ${numSafe(res?.acceptedBuckets)} 桶）· ${sanitizePlainInline(m.name || cfg.memberName || '本人', 40)}${acctSuffix} ${quotaDetail}${lockSuffix}${verSuffix}${res?.expiredBucketCount ? '\n\n' + expiredUsageNotice(res.expiredBucketCount) : ''}${res?.lowerBoundBucketCount ? '\n\n' + recoveryLimitNotice(res.lowerBoundBucketCount) : ''}`,
       );
     } catch (err) {
       if (isVersionBlockedError(err)) {
-        return buildZeroTokenMarkdownResponse(manualRecoveryGuide(err.minClientVersion));
+        return buildZeroTokenResponse(manualRecoveryGuide(err.minClientVersion));
       }
-      return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
+      return buildZeroTokenResponse(`❌ 同步失败：${sanitizePlainInline(err?.message || err, 200)}`);
     }
   }
 
@@ -977,9 +1009,9 @@ export async function handlePreInvocation(
       fetchFn,
     });
     const lastRes = readJsonSafe(lastResPath);
-    return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, { ...cfg, _lastRes: lastRes }));
+    return buildZeroTokenResponse(formatStatusText(board, { ...cfg, _lastRes: lastRes }));
   } catch (err) {
-    return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${cfg.url}）：${err?.message || err}`);
+    return buildZeroTokenResponse(`❌ 无法拉取家庭组看板（${cfg.url}）：${sanitizePlainInline(err?.message || err, 200)}`);
   }
 }
 
