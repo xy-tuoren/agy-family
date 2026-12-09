@@ -676,7 +676,7 @@ export function computeSubscriptionQuotaAllocation({
       const quotaUsedPct = unattributedEmpty ? null : roundPct((memberPoolPct / quota) * 100);
       const status = unattributedEmpty
         ? 'pending'
-        : quotaUsedPct >= 100
+        : quotaUsedPct > 100
           ? 'over'
           : quotaUsedPct >= (Number(settings.warnPct) || 80)
             ? 'warn'

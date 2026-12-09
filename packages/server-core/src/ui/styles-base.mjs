@@ -1276,7 +1276,7 @@ export const STYLES_BASE = `  :root {
   th:last-child, td:last-child { padding-right: 16px; padding-left: 12px; }
   th.r, td.r { text-align: right; }
   th.c, td.c { text-align: center; }
-  th.col-cap { width: 168px; }
+  th.col-cap { width: 196px; }
   th.col-share { width: 112px; white-space: normal; }
   th.col-tok { width: 140px; }
   th.col-model { width: 176px; }
@@ -1393,7 +1393,7 @@ export const STYLES_BASE = `  :root {
   .live-dot.off { background: var(--muted-soft); }
 
   /* Quota Progress Bar */
-  .meter-box { min-width: 136px; }
+  .meter-box { min-width: 172px; }
   .meter-top {
     display: flex;
     align-items: baseline;
@@ -1418,6 +1418,65 @@ export const STYLES_BASE = `  :root {
   .meter-fill.ok { background: var(--good); }
   .meter-fill.warn { background: var(--warn); }
   .meter-fill.over { background: var(--danger); }
+  .meter-pool-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-bottom: 4px;
+    font-family: var(--font-sans);
+  }
+  .meter-pools {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .meter-pool-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .meter-pool-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .meter-fam {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    color: var(--body);
+    white-space: nowrap;
+  }
+  .meter-val {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .meter-val.ok { color: var(--good); }
+  .meter-val.warn { color: var(--warn); }
+  .meter-val.over { color: var(--danger); }
+  .meter-val.zero { color: var(--muted); font-weight: 500; }
+  .meter-val-wrap {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .meter-val-tag {
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .meter-val-tag.warn { color: var(--warn); }
+  .meter-val-tag.over { color: var(--danger); }
+  .meter-track.is-compact { height: 4px; }
 
   .spend-cell { font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; }
   .sub-cell { font-size: 11px; line-height: 1.35; color: var(--muted); margin-top: 2px; }
