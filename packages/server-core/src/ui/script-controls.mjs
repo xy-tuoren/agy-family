@@ -6,9 +6,16 @@ let activeCustomBtn = null;
 let activeCustomFocusIdx = -1;
 let confirmResolver = null;
 
+function syncModalScrollLock() {
+  const anyOpen = Boolean(document.querySelector('#adminOverlay.open, #guideOverlay.open, #confirmOverlay.open'));
+  document.documentElement.classList.toggle('modal-open', anyOpen);
+  document.body.classList.toggle('modal-open', anyOpen);
+}
+
 function resolveConfirmDialog(val) {
   const ov = document.getElementById('confirmOverlay');
   if (ov) ov.classList.remove('open');
+  syncModalScrollLock();
   if (confirmResolver) {
     const fn = confirmResolver;
     confirmResolver = null;
@@ -29,6 +36,7 @@ function showConfirmDialog(opts) {
   if (okBtn) okBtn.textContent = (opts && opts.confirmText) || (lang === 'zh' ? '确认' : 'Confirm');
   if (cancelBtn) cancelBtn.textContent = (opts && opts.cancelText) || (lang === 'zh' ? '取消' : 'Cancel');
   ov.classList.add('open');
+  syncModalScrollLock();
   setTimeout(() => okBtn?.focus(), 20);
   return new Promise((resolve) => {
     confirmResolver = resolve;
@@ -666,14 +674,19 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
 function openGuideModal() {
   renderGuideBody();
   document.getElementById('guideOverlay').classList.add('open');
+  syncModalScrollLock();
 }
 document.getElementById('guideBtn').addEventListener('click', openGuideModal);
 document.getElementById('boardVersionBadge')?.addEventListener('click', openGuideModal);
 document.getElementById('closeGuide').addEventListener('click', () => {
   document.getElementById('guideOverlay').classList.remove('open');
+  syncModalScrollLock();
 });
 document.getElementById('guideOverlay').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) document.getElementById('guideOverlay').classList.remove('open');
+  if (e.target === e.currentTarget) {
+    document.getElementById('guideOverlay').classList.remove('open');
+    syncModalScrollLock();
+  }
 });
 
 document.getElementById('langBtn').addEventListener('click', () => {
@@ -689,6 +702,7 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 });
 document.getElementById('adminBtn').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.add('open');
+  syncModalScrollLock();
   if (hasAdminAuth()) {
     updateAdminHeaderTitle();
     loadAdmin().catch(() => {
@@ -705,9 +719,13 @@ document.getElementById('adminBtn').addEventListener('click', () => {
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.remove('open');
+  syncModalScrollLock();
 });
 document.getElementById('adminOverlay').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) document.getElementById('adminOverlay').classList.remove('open');
+  if (e.target === e.currentTarget) {
+    document.getElementById('adminOverlay').classList.remove('open');
+    syncModalScrollLock();
+  }
 });
 document.getElementById('adminLockBtn').addEventListener('click', async () => {
   adminKey = '';
