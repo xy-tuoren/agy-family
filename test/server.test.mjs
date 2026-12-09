@@ -4682,4 +4682,5 @@ test('0% quota share supports web-only family members without consuming remainde
   const html = renderDashboardHtml();
   assert.match(html, /min="0"/);
   assert.match(html, /仅网页端/);
+  assert.match(html, /未接入同步端/);
 });

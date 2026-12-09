@@ -1039,7 +1039,7 @@ function renderMemberRows(d) {
 
     const isZeroNeverSynced = isZeroQuota && !m.lastSeenAt;
     const statusSubChunk = isZeroNeverSynced
-      ? '<span class="meta-chunk" title="' + esc(lang === 'zh' ? '该成员未分配 Antigravity 额度（0%），仅使用网页端权益时无需安装客户端同步' : 'Web-only member (0% Antigravity share); no client sync needed unless auditing') + '"><span class="live-dot off"></span><span>' + esc(lang === 'zh' ? '仅网页端 · 无需同步' : 'Web-only · no sync needed') + '</span></span>'
+      ? '<span class="meta-chunk" title="' + esc(lang === 'zh' ? '该成员未分配 Antigravity 额度（0%），未接入客户端时不阻断周池校准；接入后自动纳入离线与误用监测' : 'Assigned 0% Antigravity share; excluded from coverage while unconnected, and automatically monitored once connected') + '"><span class="live-dot off"></span><span>' + esc(lang === 'zh' ? '0% · 未接入同步端' : '0% · Not connected') + '</span></span>'
       : '<span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>';
 
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
