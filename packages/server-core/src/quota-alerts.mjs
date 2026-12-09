@@ -879,14 +879,19 @@ export async function maybeAlertMemberQuotaThresholds({
     if (isSubQuotaMode && tm.quotaProvisional) continue;
     if (!(isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || !tm.isAutoQuota)) continue;
     const isOver = tm.quotaStatus === 'over';
-    let modeLabel = `组内实际占比 ${tm.sharePct}%（分配份额 ${tm.quotaPct}%，相对进度 ${tm.quotaUsedPct}%）`;
+    const isZeroQuota = Number(tm.quotaPct) === 0;
+    let modeLabel = isZeroQuota
+      ? `未分配 Antigravity 份额（0%），但今日已产生组内占比 ${tm.sharePct}%`
+      : `组内实际占比 ${tm.sharePct}%（分配份额 ${tm.quotaPct}%，相对进度 ${tm.quotaUsedPct}%）`;
     let alertKey = `quota:today:${tm.id}:${dateKey}:${tm.quotaStatus}`;
     let alertPrefix = '今日';
     const overDiff = Math.round(Math.max(0, Number(tm.poolUsedPct || 0) - Number(tm.quotaPct || 0)) * 10) / 10;
     const overMult = Number(tm.quotaPct) > 0 ? Math.round((Number(tm.poolUsedPct || 0) / Number(tm.quotaPct)) * 10) / 10 : 0;
-    const poolProgressNote = overDiff > 0
-      ? `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（超额 +${overDiff}%，${overMult >= 1.5 ? `达限额 ${overMult} 倍` : `达个人限额 ${tm.quotaUsedPct}%`}）`
-      : `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（达个人限额 ${tm.quotaUsedPct}%）`;
+    const poolProgressNote = isZeroQuota
+      ? `未分配 Antigravity 份额（0%），但本轮已消耗总池 ${tm.poolUsedPct}%`
+      : overDiff > 0
+        ? `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（超额 +${overDiff}%，${overMult >= 1.5 ? `达限额 ${overMult} 倍` : `达个人限额 ${tm.quotaUsedPct}%`}）`
+        : `已消耗总池 ${tm.poolUsedPct}% / 限额 ${tm.quotaPct}%（达个人限额 ${tm.quotaUsedPct}%）`;
     if (todayBoard.summary.quotaMode === 'pool') {
       modeLabel = poolProgressNote;
     } else if (isSubQuotaMode) {

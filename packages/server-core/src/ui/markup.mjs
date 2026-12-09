@@ -308,8 +308,8 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
               </div>
             </div>
             <div class="field">
-              <label data-i18n="quotaPctLbl">配额比例 (%) · 留空自动均分</label>
-              <input id="newQuotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="留空 = 自动均分剩余份额" />
+              <label data-i18n="quotaPctLbl">配额比例 (%) · 留空自动均分 · 0 = 不分配</label>
+              <input id="newQuotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="留空自动均分 · 0 = 仅网页端不分配" />
             </div>
           </div>
           <div class="field">
@@ -350,7 +350,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
         <!-- Tab 3: Rules & Notifications -->
         <div class="tab-pane" id="pane-rules">
           <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" data-i18n="rulesNote">
-            遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；限额随主号周额度重置自动归零，历史用量永久保留。
+            遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；可将仅享受网页端（如 Gemini Web / Google One）、不含 Antigravity 额度的成员设为 0%，不占共享池份额且不阻断校准，一旦误用 Antigravity 将立即标红超额。限额随主号周额度重置自动归零，历史用量永久保留。
           </div>
           <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
           <div class="row-2">

@@ -3,7 +3,7 @@ import net from 'node:net';
 import test from 'node:test';
 import vm from 'node:vm';
 import { safeVersion } from '../packages/core/src/version-recovery.mjs';
-import { createApp } from '../packages/server-core/src/index.mjs';
+import { checkOfflineMembersAndAlert, createApp, evaluateQuotaProgress, resolveFamilyQuotas } from '../packages/server-core/src/index.mjs';
 import { ensureSchema } from '../packages/server-core/src/schema.mjs';
 import { renderDashboardHtml } from '../packages/server-core/src/ui.mjs';
 import { renderVersionReports } from '../packages/server-core/src/ui/version-recovery.mjs';
@@ -4484,4 +4484,202 @@ test('device_version_state migration preserves newer recovered devices and UI su
   const singleEn = runRender('en', [{ suffix: 'bbbb', version: '0.6.50', minVersion: '0.6.54', status: 'blocked', blockedAt: t2, observedAt: t2 }], true);
   assert.match(singleEn, /1 device needs updating/);
   assert.match(singleEn, /class="btn btn-sm" data-recovery-copy="agy-family update"/);
+});
+
+test('0% quota share supports web-only family members without consuming remainder, stalling coverage, or triggering offline noise', async (t) => {
+  // 1. resolveFamilyQuotas: explicit 0% pins at 0%, excluded from auto remainder split and >100% normalization
+  const q1 = resolveFamilyQuotas([
+    { id: 'mgr', quota_pct: 50, active: 1 },
+    { id: 'peer', quota_pct: null, active: 1 },
+    { id: 'w1', quota_pct: 0, active: 1 },
+    { id: 'w2', quota_pct: 0, active: 1 },
+    { id: 'w3', quota_pct: 0, active: 1 },
+  ]);
+  assert.deepEqual(q1.get('mgr'), { quotaPct: 50, isAutoQuota: false });
+  assert.deepEqual(q1.get('peer'), { quotaPct: 50, isAutoQuota: true });
+  assert.deepEqual(q1.get('w1'), { quotaPct: 0, isAutoQuota: false });
+  assert.deepEqual(q1.get('w2'), { quotaPct: 0, isAutoQuota: false });
+  assert.deepEqual(q1.get('w3'), { quotaPct: 0, isAutoQuota: false });
+
+  const q2 = resolveFamilyQuotas([
+    { id: 'a1', quota_pct: null, active: 1 },
+    { id: 'a2', quota_pct: null, active: 1 },
+    { id: 'w1', quota_pct: 0, active: 1 },
+    { id: 'w2', quota_pct: 0, active: 1 },
+    { id: 'w3', quota_pct: 0, active: 1 },
+  ]);
+  assert.deepEqual(q2.get('a1'), { quotaPct: 50, isAutoQuota: true });
+  assert.deepEqual(q2.get('a2'), { quotaPct: 50, isAutoQuota: true });
+  assert.deepEqual(q2.get('w1'), { quotaPct: 0, isAutoQuota: false });
+
+  const qOver = resolveFamilyQuotas([
+    { id: 'a', quota_pct: 80, active: 1 },
+    { id: 'b', quota_pct: 60, active: 1 },
+    { id: 'w1', quota_pct: 0, active: 1 },
+    { id: 'c', quota_pct: null, active: 1 },
+  ]);
+  assert.deepEqual(qOver.get('w1'), { quotaPct: 0, isAutoQuota: false });
+  assert.ok(qOver.get('a').quotaPct > 0 && qOver.get('c').quotaPct > 0);
+
+  // 2. evaluateQuotaProgress handles explicit 0 without falsy fallback to 100 or Infinity
+  const poolZeroIdle = evaluateQuotaProgress({ usedUsd: 0, totalUsd: 10, quotaPct: 0, memberCount: 3, poolTotalCredits: 1000 });
+  assert.equal(poolZeroIdle.quotaStatus, 'ok');
+  assert.equal(poolZeroIdle.quotaUsedPct, 0);
+  const poolZeroUsed = evaluateQuotaProgress({ usedUsd: 1, totalUsd: 10, quotaPct: 0, memberCount: 3, poolTotalCredits: 1000, creditsPerUsd: 100 });
+  assert.equal(poolZeroUsed.quotaStatus, 'over');
+  assert.ok(Number.isFinite(poolZeroUsed.quotaUsedPct) && poolZeroUsed.quotaUsedPct > 100);
+
+  const relZeroIdle = evaluateQuotaProgress({ usedUsd: 0, totalUsd: 10, quotaPct: 0, memberCount: 3 });
+  assert.equal(relZeroIdle.quotaStatus, 'ok');
+  assert.equal(relZeroIdle.quotaUsedPct, 0);
+  const relZeroUsed = evaluateQuotaProgress({ usedUsd: 2, totalUsd: 10, quotaPct: 0, memberCount: 3 });
+  assert.equal(relZeroUsed.quotaStatus, 'over');
+  assert.ok(Number.isFinite(relZeroUsed.quotaUsedPct) && relZeroUsed.quotaUsedPct > 100);
+
+  // 3. End-to-end API flow: create & patch 0%, admin overview, offline check skip, subscription coverage, and misuse over-quota
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  const hour = 3_600_000;
+  let now = Date.UTC(2026, 10, 10, 12, 0, 0);
+  const webhooks = [];
+  const app = createApp({
+    db,
+    adminKey: 'zero-key',
+    nowFn: () => now,
+    fetchFn: async (_url, opts) => {
+      webhooks.push(JSON.parse(opts.body));
+      return Response.json({ code: 0 });
+    },
+  });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://zero.example.com${path}`, {
+        method,
+        headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'zero-key' };
+
+  const mgr = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mgr', role: 'manager', quotaPct: 50 } })).json();
+  const peer = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Peer' } })).json();
+  const web1 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'gemini-web1', quotaPct: 0 } })).json();
+  const web2 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'gemini-web2', quotaPct: 50 } })).json();
+  assert.equal(web1.member.quotaPct, 0);
+
+  await req(`/api/admin/members/${web2.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { quotaPct: 0 },
+  });
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { offlineAlertHours: 24, webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/test', webhookType: 'feishu' },
+  });
+
+  const adminOverview = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const w1Admin = adminOverview.members.find((m) => m.id === web1.member.id);
+  const w2Admin = adminOverview.members.find((m) => m.id === web2.member.id);
+  const peerAdmin = adminOverview.members.find((m) => m.id === peer.member.id);
+  assert.equal(w1Admin.quota_pct, 0);
+  assert.equal(w1Admin.effective_quota_pct, 0);
+  assert.equal(w1Admin.is_auto_quota, false);
+  assert.equal(w2Admin.quota_pct, 0);
+  assert.equal(w2Admin.effective_quota_pct, 0);
+  assert.equal(w2Admin.is_auto_quota, false);
+  assert.equal(peerAdmin.effective_quota_pct, 50);
+
+  // Sync baseline + drop for Mgr and Peer after 48h so Peer would be online when synced,
+  // while never-synced 0% web1/web2 are skipped by checkOfflineMembersAndAlert.
+  const resetIso = new Date(now + 5 * 24 * hour).toISOString();
+  const scanAt = (ts, steps, tokens) => ({
+    syncedAt: ts,
+    usageThroughAt: ts,
+    lookbackDays: 31,
+    odometer: { dbFiles: 1, allTimeSteps: steps, allTimeTokens: tokens },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'dev_mgr',
+      ...scanAt(now, 0, 0),
+      subscriptionQuota: { observedAt: now, buckets: { 'gemini-weekly': { remainingFraction: 1, resetTime: resetIso } } },
+      buckets: [],
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${peer.token}` },
+    body: { deviceId: 'dev_peer', ...scanAt(now, 0, 0), buckets: [] },
+  });
+
+  now += 48 * hour;
+  // Make peer older offline check? Simulate peer synced at t=0 -> 48h elapsed triggers offline,
+  // whereas web1/web2 (0% quota, never synced) must be skipped from offlineMembers!
+  const offlineRes = await checkOfflineMembersAndAlert(db, { now, fetchFn: async () => Response.json({ code: 0 }) });
+  assert.equal(offlineRes.offlineMembers.some((m) => m.id === mgr.member.id), true);
+  assert.equal(offlineRes.offlineMembers.some((m) => m.id === peer.member.id), true);
+  assert.equal(offlineRes.offlineMembers.some((m) => m.id === web1.member.id), false);
+  assert.equal(offlineRes.offlineMembers.some((m) => m.id === web2.member.id), false);
+
+  // Now Mgr + Peer sync a Gemini weekly drop (100% -> 80%); web1/web2 have 0% & no devices, so window becomes ready (2/2)!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'dev_mgr',
+      ...scanAt(now, 10, 50_000),
+      subscriptionQuota: { observedAt: now, buckets: { 'gemini-weekly': { remainingFraction: 0.8, resetTime: resetIso } } },
+      buckets: [{ hourMs: now, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 50_000, steps: 10 }],
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${peer.token}` },
+    body: {
+      deviceId: 'dev_peer',
+      ...scanAt(now, 5, 50_000),
+      buckets: [{ hourMs: now, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 50_000, steps: 5 }],
+    },
+  });
+
+  const boardReady = await (await req('/api/board?period=7d')).json();
+  const gemWinReady = boardReady.summary.quotaWindows.find((w) => w.pool === 'gemini-weekly');
+  assert.equal(gemWinReady.status, 'ready');
+  assert.equal(gemWinReady.coveredMembers, 2);
+  assert.equal(gemWinReady.memberCount, 2);
+  const web1RowReady = boardReady.members.find((m) => m.id === web1.member.id);
+  assert.equal(web1RowReady.quotaPct, 0);
+  assert.equal(web1RowReady.isAutoQuota, false);
+  assert.equal(web1RowReady.quotaUsedPct, 0);
+  assert.equal(web1RowReady.quotaStatus, 'ok');
+
+  // If a 0% web-only member unexpectedly runs Antigravity and syncs usage, they immediately flip to 'over'
+  // with finite quotaUsedPct > 100 and enter coverage (memberCount: 3).
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${web1.token}` },
+    body: {
+      deviceId: 'dev_web1',
+      ...scanAt(now, 4, 25_000),
+      buckets: [{ hourMs: now, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 25_000, steps: 4 }],
+    },
+  });
+
+  const boardMisuse = await (await req('/api/board?period=7d')).json();
+  const gemWinMisuse = boardMisuse.summary.quotaWindows.find((w) => w.pool === 'gemini-weekly');
+  assert.equal(gemWinMisuse.coveredMembers, 3);
+  assert.equal(gemWinMisuse.memberCount, 3);
+  const web1RowOver = boardMisuse.members.find((m) => m.id === web1.member.id);
+  assert.equal(web1RowOver.quotaStatus, 'over');
+  assert.ok(Number.isFinite(web1RowOver.quotaUsedPct) && web1RowOver.quotaUsedPct > 100);
+  assert.ok(webhooks.some((w) => JSON.stringify(w).includes('未分配 Antigravity 份额（0%）')));
+
+  // 4. Dashboard HTML allows min="0" and documents 0% web-only support
+  const html = renderDashboardHtml();
+  assert.match(html, /min="0"/);
+  assert.match(html, /仅网页端/);
 });

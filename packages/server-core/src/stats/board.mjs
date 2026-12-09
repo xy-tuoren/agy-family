@@ -739,13 +739,15 @@ export async function checkOfflineMembersAndAlert(
   });
 
   const activeMembers = await db.all(
-    'SELECT id, name, created_at, last_seen_at FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, quota_pct, created_at, last_seen_at FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
 
   const offlineMembers = [];
   const alertedMembers = [];
 
   for (const m of activeMembers || []) {
+    // Skip never-synced 0% quota members (e.g. web-only Google Family members without Antigravity).
+    if (m.quota_pct !== null && m.quota_pct !== undefined && Number(m.quota_pct) === 0 && !m.last_seen_at) continue;
     const refTs = m.last_seen_at || m.created_at || now;
     const elapsedMs = now - refTs;
     if (elapsedMs <= thresholdMs) continue;

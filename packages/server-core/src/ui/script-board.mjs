@@ -366,12 +366,17 @@ async function loadMemberDetail(memberId, opts) {
         (lang === 'zh' ? '个人份额待核对' : 'Personal share pending') + '</strong></div>';
       const usedPool = Number(poolObj.memberPoolPct) || 0;
       const relPct = Number(poolObj.quotaUsedPct) || 0;
-      const barPct = Math.min(100, relPct);
+      const isZeroQ = quotaPct === 0 && !q.isAutoQuota;
+      const barPct = isZeroQ ? (usedPool > 0 ? 100 : 0) : Math.min(100, relPct);
       const cd = fmtResetCountdown(poolObj.resetInMs);
       const overDiff = Math.round(Math.max(0, usedPool - quotaPct) * 10) / 10;
       const multiple = quotaPct > 0 ? Math.round((usedPool / quotaPct) * 10) / 10 : 0;
       let subLeft = '';
-      if (usedPool <= 0) {
+      if (isZeroQ) {
+        subLeft = usedPool <= 0
+          ? (lang === 'zh' ? '未分配 Antigravity 额度（仅网页端）' : 'No Antigravity share (web-only)')
+          : (lang === 'zh' ? '未分配额度却消耗总池 +' + usedPool + '%' : 'Used +' + usedPool + '% with 0% share');
+      } else if (usedPool <= 0) {
         subLeft = lang === 'zh' ? '本轮暂未消耗' : 'No usage this cycle';
       } else if (st === 'over' && overDiff > 0) {
         subLeft = lang === 'zh'
@@ -807,27 +812,34 @@ function renderMemberRows(d) {
 
   tbody.innerHTML = sorted.map((m) => {
     const rawQStatus = m.quotaStatus || 'ok';
-    const qStatus = isLowSample && !isPoolMode && !isSubMode ? 'ok' : rawQStatus;
     const qPct = m.quotaPct ?? 100;
+    const isZeroQuota = qPct === 0 && !m.isAutoQuota;
+    const qStatus = isLowSample && !isPoolMode && !isSubMode && !isZeroQuota ? 'ok' : rawQStatus;
     const qUsed = Number(m.quotaUsedPct) || 0;
     const pUsed = Number(m.poolUsedPct) || 0;
     const overDiff = Math.round(Math.max(0, pUsed - qPct) * 10) / 10;
     const overMultiple = qPct > 0 ? Math.round((pUsed / qPct) * 10) / 10 : 0;
-    const barW = memberCount <= 1 && !isPoolMode && !isSubMode
-      ? (m.usedUsd > 0 ? 100 : 0)
-      : (isPoolMode || isSubMode)
-        ? Math.min(100, qUsed)
-        : Math.min(100, m.usedUsd > 0 ? m.sharePct : 0);
+    const barW = isZeroQuota
+      ? (qStatus === 'over' ? 100 : 0)
+      : memberCount <= 1 && !isPoolMode && !isSubMode
+        ? (m.usedUsd > 0 ? 100 : 0)
+        : (isPoolMode || isSubMode)
+          ? Math.min(100, qUsed)
+          : Math.min(100, m.usedUsd > 0 ? m.sharePct : 0);
     const isExpanded = expandedMemberId === m.id;
     const isMe = Boolean(myMemberId && m.id === myMemberId);
     const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
     const meTag = isMe ? '<span class="ntag ntag-me">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
-    const overTagLabel =
-      (isSubMode || isPoolMode) && overMultiple >= 1.5
+    const overTagLabel = isZeroQuota
+      ? t('over')
+      : (isSubMode || isPoolMode) && overMultiple >= 1.5
         ? (lang === 'zh' ? '超出 ' + overMultiple + '×' : 'Over ' + overMultiple + '×')
         : t('over');
-    const overTagTip =
-      (isSubMode || isPoolMode) && overDiff > 0
+    const overTagTip = isZeroQuota && qStatus === 'over'
+      ? (isSubMode || isPoolMode
+          ? (lang === 'zh' ? '未分配 Antigravity 额度（0%），但已消耗总池 ' + pUsed + '%' : '0% share assigned (web-only), but used ' + pUsed + '% of pool')
+          : (lang === 'zh' ? '未分配 Antigravity 额度（0%），但已产生 ' + m.sharePct + '% 组内用量' : '0% share assigned (web-only), but used ' + m.sharePct + '%'))
+      : (isSubMode || isPoolMode) && overDiff > 0
         ? (lang === 'zh'
             ? '已消耗总池 ' + pUsed + '%，超出个人限额 ' + qPct + '%（+' + overDiff + '%）'
             : 'Used ' + pUsed + '% of pool vs ' + qPct + '% limit (+' + overDiff + '%)')
@@ -856,13 +868,34 @@ function renderMemberRows(d) {
         ? '<span class="ntag ntag-gray" title="' + esc(lang === 'zh' ? '已绑定邮箱指纹，等待客户端下次同步核验' : 'Email bound; awaiting next client sync') + '">' + esc(t('acctPending')) + '</span>'
         : '';
 
-    const quotaSuffix = m.isAutoQuota ? '' : (lang === 'zh' ? ' (指定)' : ' (pin)');
+    const quotaSuffix = isZeroQuota
+      ? (lang === 'zh' ? ' (不分配)' : ' (none)')
+      : (m.isAutoQuota ? '' : (lang === 'zh' ? ' (指定)' : ' (pin)'));
     let meterLeft = '';
     let meterRight = '';
     let meterTip = '';
     if (qStatus === 'pending') {
       meterLeft = '<span class="meter-pct">' + (lang === 'zh' ? '个人份额待核对' : 'Personal share pending') + '</span>';
       meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '分配 ' : 'Limit ') + qPct + '%</span>';
+    } else if (isZeroQuota) {
+      if (qStatus === 'over') {
+        const usedLbl = isSubMode
+          ? (lang === 'zh' ? '估算 ' : 'Est. ') + pUsed + '%'
+          : isPoolMode
+            ? (lang === 'zh' ? '已用 ' : 'Used ') + pUsed + '%'
+            : (lang === 'zh' ? '占 ' : 'Share ') + fmtPct(m.sharePct, m.usedUsd);
+        meterLeft = '<span class="meter-pct mono over">' + esc(usedLbl) + '</span>';
+        meterRight = '<span class="meter-cap mono">' + esc(lang === 'zh' ? '限额 0%' : 'Limit 0%') + esc(quotaSuffix) + '</span>';
+        meterTip = isSubMode || isPoolMode
+          ? (lang === 'zh' ? '未分配 Antigravity 额度（0%），但已消耗总池 ' + pUsed + '%' : 'Assigned 0% share (web-only), but consumed ' + pUsed + '% of pool')
+          : (lang === 'zh' ? '未分配 Antigravity 额度（0%），但已产生 ' + m.sharePct + '% 组内用量' : 'Assigned 0% share (web-only), but accounted for ' + m.sharePct + '% of usage');
+      } else {
+        meterLeft = '<span class="meter-pct" style="color:var(--muted)">' + esc(lang === 'zh' ? '不分配额度' : 'No pool share') + '</span>';
+        meterRight = '<span class="meter-cap mono">' + esc(lang === 'zh' ? '0% · 仅网页端' : '0% · web-only') + '</span>';
+        meterTip = lang === 'zh'
+          ? '仅享受网页端额度，未分配 Antigravity 共享额度（0%）；若产生 Antigravity 消耗将自动标红超额'
+          : 'Web-only member with 0% Antigravity share; any Antigravity usage flags over-quota';
+      }
     } else if (isSubMode) {
       meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '估算 ' : 'Est. ') + pUsed + '%</span>';
       meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + esc(quotaSuffix) + '</span>';
@@ -1004,12 +1037,17 @@ function renderMemberRows(d) {
       ? '<div class="member-dev-row">' + devRowParts.join('') + '</div>'
       : '';
 
+    const isZeroNeverSynced = isZeroQuota && !m.lastSeenAt;
+    const statusSubChunk = isZeroNeverSynced
+      ? '<span class="meta-chunk" title="' + esc(lang === 'zh' ? '该成员未分配 Antigravity 额度（0%），仅使用网页端权益时无需安装客户端同步' : 'Web-only member (0% Antigravity share); no client sync needed unless auditing') + '"><span class="live-dot off"></span><span>' + esc(lang === 'zh' ? '仅网页端 · 无需同步' : 'Web-only · no sync needed') + '</span></span>'
+      : '<span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>';
+
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<div class="member-info">' +
           '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + clientVerTag + lockTag + statusTag + acctAlertTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailRowItem + '</div>' +
+          '<div class="member-sub">' + statusSubChunk + emailRowItem + '</div>' +
           (m.updateDeviceCount ? '<span class="ntag ntag-warn">' + m.updateDeviceCount + (lang === 'zh' ? ' 台设备需要更新' : (m.updateDeviceCount === 1 ? ' device needs updating' : ' devices need updating')) + '</span>' : '') +
           devRowHtml +
         '</div>' +
@@ -1207,7 +1245,7 @@ function renderBoard(d) {
     '<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>';
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
-  const hasOffline = (s.memberCount || 0) > (s.onlineCount || 0);
+  const hasOffline = (d.members || []).some((m) => !m.online && !(Number(m.quotaPct) === 0 && !m.isAutoQuota && !m.lastSeenAt));
   const covNote = weeklyCoveragePending
     ? (lang === 'zh'
         ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对最新观测'
