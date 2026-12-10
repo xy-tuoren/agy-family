@@ -163,7 +163,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     const name = String(body.name || '').trim().slice(0, 40);
     if (!name) return adminJsonRes({ error: 'Member name is required.' }, 400);
     const role = body.role === 'manager' ? 'manager' : 'member';
-    const defaultPalette = ['#f54e00', '#1f8a65', '#3b7dd8', '#8b5cf6', '#c08532', '#cf2d56'];
+    const defaultPalette = ['#0891b2', '#1f8a65', '#3b7dd8', '#8b5cf6', '#6366f1', '#64748b'];
     const usedColors = new Set((existingRows || []).map((r) => String(r.color || '').toLowerCase()));
     const nextAutoColor = defaultPalette.find((c) => !usedColors.has(c)) || defaultPalette[(existingRows || []).length % defaultPalette.length];
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : nextAutoColor;

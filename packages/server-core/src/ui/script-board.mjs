@@ -377,6 +377,8 @@ async function loadMemberDetail(memberId, opts) {
         subLeft = lang === 'zh'
           ? '超额 +' + overDiff + '%（' + (multiple >= 1.5 ? '达限额 ' + multiple + ' 倍' : '达个人限额 ' + relPct + '%') + '）'
           : 'Over +' + overDiff + '% (' + (multiple >= 1.5 ? multiple + '× limit' : relPct + '% of limit') + ')';
+      } else if (st !== 'over' && relPct >= 100) {
+        subLeft = lang === 'zh' ? '已用满个人限额 (100%)' : 'Personal limit reached (100%)';
       } else {
         subLeft = lang === 'zh' ? '达个人限额 ' + relPct + '%' : relPct + '% of personal limit';
       }
@@ -384,9 +386,14 @@ async function loadMemberDetail(memberId, opts) {
       const provHint = poolObj.provisional
         ? (lang === 'zh' ? ' · 含待同步设备' : ' · pending sync')
         : '';
+      const poolBadge = st === 'over'
+        ? ' <span class="ntag ntag-over">' + esc(lang === 'zh' ? '超额' : 'Over') + '</span>'
+        : (st !== 'over' && relPct >= 100
+            ? ' <span class="ntag ntag-warn">' + esc(lang === 'zh' ? '已满额' : 'Full') + '</span>'
+            : '');
       return '<div>' +
         '<div class="detail-win-head" style="margin-bottom:2px">' +
-          '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
+          '<span style="color:var(--body)">' + esc(lbl) + poolBadge + '</span>' +
           '<span class="mono"><strong class="meter-pct ' + esc(st) + '">' + (lang === 'zh' ? '估算 ' : 'Est. ') + usedPool + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '%</span></span>' +
         '</div>' +
         '<div class="detail-win-sub mono"><span>' + esc(subLeft + provHint) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
@@ -805,6 +812,40 @@ function renderMemberRows(d) {
     ? (document.getElementById('detail-cell-' + expandedMemberId)?.innerHTML || '')
     : '';
 
+  const poolStateOf = (p) => {
+    if (!p || !p.available || p.status === 'pending') return '';
+    if (p.status === 'over') return 'over';
+    if (Number(p.quotaUsedPct) >= 100) return 'full';
+    if (p.status === 'warn') return 'warn';
+    return 'ok';
+  };
+  const renderSubPoolBar = (famLabel, poolObj) => {
+    if (!poolObj || !poolObj.available) return '';
+    if (poolObj.status === 'pending') {
+      return '<div class="meter-pool-row">' +
+        '<div class="meter-pool-top"><span class="meter-fam">' + esc(famLabel) + '</span><span class="meter-val zero">' + esc(lang === 'zh' ? '待核对' : 'Pending') + '</span></div>' +
+        '<div class="meter-track is-compact"><div class="meter-fill ok" style="width:0%"></div></div>' +
+      '</div>';
+    }
+    const val = Number(poolObj.memberPoolPct) || 0;
+    const rel = Number(poolObj.quotaUsedPct) || 0;
+    const pSt = poolObj.status || 'ok';
+    const valCls = val <= 0 ? 'zero' : pSt;
+    const fillW = val <= 0 ? 0 : Math.min(100, rel);
+    let valTag = '';
+    if (pSt === 'over') {
+      valTag = '<span class="meter-val-tag over">' + esc(lang === 'zh' ? '超额' : 'over') + '</span>';
+    } else if (rel >= 100) {
+      valTag = '<span class="meter-val-tag warn">' + esc(lang === 'zh' ? '已满额' : 'full') + '</span>';
+    } else if (pSt === 'warn') {
+      valTag = '<span class="meter-val-tag warn">' + esc(lang === 'zh' ? '接近' : 'near') + '</span>';
+    }
+    return '<div class="meter-pool-row">' +
+      '<div class="meter-pool-top"><span class="meter-fam">' + esc(famLabel) + '</span><span class="meter-val-wrap"><span class="meter-val mono ' + esc(valCls) + '">' + val + '%</span>' + valTag + '</span></div>' +
+      '<div class="meter-track is-compact"><div class="meter-fill ' + esc(pSt) + '" style="width:' + fillW + '%"></div></div>' +
+    '</div>';
+  };
+
   tbody.innerHTML = sorted.map((m) => {
     const rawQStatus = m.quotaStatus || 'ok';
     const qStatus = isLowSample && !isPoolMode && !isSubMode ? 'ok' : rawQStatus;
@@ -822,6 +863,10 @@ function renderMemberRows(d) {
     const isMe = Boolean(myMemberId && m.id === myMemberId);
     const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
     const meTag = isMe ? '<span class="ntag ntag-me">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
+    const su = isSubMode ? (m.subscriptionUsage || null) : null;
+    const gPool = su?.gemini?.available ? su.gemini : null;
+    const tpPool = su?.thirdParty?.available ? su.thirdParty : null;
+    const hasDualPools = Boolean(isSubMode && qStatus !== 'pending' && (gPool || tpPool));
     const overTagLabel =
       (isSubMode || isPoolMode) && overMultiple >= 1.5
         ? (lang === 'zh' ? '超出 ' + overMultiple + '×' : 'Over ' + overMultiple + '×')
@@ -832,11 +877,52 @@ function renderMemberRows(d) {
             ? '已消耗总池 ' + pUsed + '%，超出个人限额 ' + qPct + '%（+' + overDiff + '%）'
             : 'Used ' + pUsed + '% of pool vs ' + qPct + '% limit (+' + overDiff + '%)')
         : '';
-    const statusTag = qStatus === 'over'
-      ? '<span class="ntag ntag-over"' + (overTagTip ? ' title="' + esc(overTagTip) + '"' : '') + '>' + esc(overTagLabel) + '</span>'
-      : qStatus === 'warn'
-        ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
-        : '';
+    let statusTag = '';
+    if (hasDualPools) {
+      const gSt = poolStateOf(gPool);
+      const cSt = poolStateOf(tpPool);
+      const overFams = [];
+      const fullFams = [];
+      const warnFams = [];
+      if (gSt === 'over') overFams.push('Gemini');
+      else if (gSt === 'full') fullFams.push('Gemini');
+      else if (gSt === 'warn') warnFams.push('Gemini');
+      if (cSt === 'over') overFams.push('Claude');
+      else if (cSt === 'full') fullFams.push('Claude');
+      else if (cSt === 'warn') warnFams.push('Claude');
+      if (overFams.length === 2) {
+        statusTag = '<span class="ntag ntag-over">' + esc(lang === 'zh' ? '双池超额' : 'Both over') + '</span>';
+      } else if (overFams.length === 1) {
+        const fam = overFams[0];
+        const pObj = fam === 'Gemini' ? gPool : tpPool;
+        const pVal = Number(pObj.memberPoolPct) || 0;
+        const pDiff = Math.round(Math.max(0, pVal - qPct) * 10) / 10;
+        const pMult = qPct > 0 ? Math.round((pVal / qPct) * 10) / 10 : 0;
+        const lbl = pMult >= 1.5
+          ? (lang === 'zh' ? fam + ' 超出 ' + pMult + '×' : fam + ' over ' + pMult + '×')
+          : (lang === 'zh' ? fam + ' 超额' : fam + ' over');
+        const tip = pDiff > 0
+          ? (lang === 'zh' ? fam + ' 已消耗总池 ' + pVal + '%，超出个人限额 ' + qPct + '%（+' + pDiff + '%）' : fam + ' used ' + pVal + '% vs ' + qPct + '% limit (+' + pDiff + '%)')
+          : '';
+        statusTag = '<span class="ntag ntag-over"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(lbl) + '</span>';
+      } else if (fullFams.length === 2) {
+        statusTag = '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? '双池已满额' : 'Both full') + '</span>';
+      } else if (fullFams.length === 1) {
+        const fam = fullFams[0];
+        statusTag = '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '已用满个人限额 (100%)' : 'Personal limit reached (100%)') + '">' + esc(lang === 'zh' ? fam + ' 已满额' : fam + ' full') + '</span>';
+      } else if (warnFams.length === 2) {
+        statusTag = '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? '双池接近上限' : 'Both near limit') + '</span>';
+      } else if (warnFams.length === 1) {
+        const fam = warnFams[0];
+        statusTag = '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? fam + ' 接近上限' : fam + ' near limit') + '</span>';
+      }
+    } else {
+      statusTag = qStatus === 'over'
+        ? '<span class="ntag ntag-over"' + (overTagTip ? ' title="' + esc(overTagTip) + '"' : '') + '>' + esc(overTagLabel) + '</span>'
+        : qStatus === 'warn'
+          ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
+          : '';
+    }
     const integrityTag = m.integrityFlags7d > 0
       ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
@@ -930,8 +1016,16 @@ function renderMemberRows(d) {
     const clientSub = clientParts.length ? clientParts.join(' / ') : fallbackClient;
 
     const subParts = [];
-    if (isSubMode && (m.poolUsedPct || 0) > 0) subParts.push((lang === 'zh' ? '占周池 ' : 'wk pool ') + (m.poolUsedPct || 0) + '%');
-    else if (isPoolMode && m.usedUsd > 0) subParts.push((lang === 'zh' ? '总池 ' : 'pool ') + (m.poolUsedPct || 0) + '%');
+    if (hasDualPools) {
+      const gVal = gPool && gPool.status !== 'pending' ? (Number(gPool.memberPoolPct) || 0) : 0;
+      const cVal = tpPool && tpPool.status !== 'pending' ? (Number(tpPool.memberPoolPct) || 0) : 0;
+      if (gVal > 0) subParts.push('G ' + gVal + '%');
+      if (cVal > 0) subParts.push('C ' + cVal + '%');
+    } else if (isSubMode && (m.poolUsedPct || 0) > 0) {
+      subParts.push((lang === 'zh' ? '占周池 ' : 'wk pool ') + (m.poolUsedPct || 0) + '%');
+    } else if (isPoolMode && m.usedUsd > 0) {
+      subParts.push((lang === 'zh' ? '总池 ' : 'pool ') + (m.poolUsedPct || 0) + '%');
+    }
     if (hasPlanSplit && m.usedUsd > 0) subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
@@ -1004,6 +1098,15 @@ function renderMemberRows(d) {
       ? '<div class="member-dev-row">' + devRowParts.join('') + '</div>'
       : '';
 
+    const meterBoxInner = hasDualPools
+      ? '<div class="meter-pool-head"><span>' + esc(m.quotaProvisional ? (lang === 'zh' ? '估算' : 'Est.') : (lang === 'zh' ? '周池' : 'Weekly')) + '</span><span class="mono">' + esc((lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + quotaSuffix) + '</span></div>' +
+        '<div class="meter-pools">' + renderSubPoolBar('Gemini', gPool) + renderSubPoolBar('Claude', tpPool) + '</div>'
+      : '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
+        (qStatus === 'pending' ? '' : '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>');
+
+    const shareCellTip = lang === 'zh'
+      ? '在当前窗口所有已上报成员中的占比，不代表共享池消耗'
+      : 'Share of currently reported group usage, not shared pool consumption';
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
@@ -1014,11 +1117,8 @@ function renderMemberRows(d) {
           devRowHtml +
         '</div>' +
       '</div></td>' +
-      '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +
-        '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
-        (qStatus === 'pending' ? '' : '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>') +
-      '</div></td>' +
-      '<td class="c"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
+      '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' + meterBoxInner + '</div></td>' +
+      '<td class="c"><div class="spend-cell mono" title="' + esc(shareCellTip) + '">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
       '<td class="c"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono"><span class="nw">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' + (m.cacheHitPct > 0 ? '<span class="nw">' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') + '</span>' : '') + '</div></td>' +
       '<td class="c"><div class="model-cell-main">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
     '</tr>';
@@ -1199,12 +1299,43 @@ function renderBoard(d) {
   const pendingQuotaCnt = Number(s.pendingQuotaCount) || 0;
   document.getElementById('kpiSeatsBadge').textContent =
     (lang === 'zh' ? '在线 ' : 'Online ') + (s.onlineCount || 0) + '/' + (s.memberCount || 0) + ' (' + maxSeats + ')';
-  if (pendingQuotaCnt > 0 && pendingQuotaCnt >= (s.memberCount || 0) && !overCnt && !warnCnt) {
+  const allPending = pendingQuotaCnt > 0 && pendingQuotaCnt >= (s.memberCount || 0) && !overCnt && !warnCnt;
+  if (allPending) {
     quotaCls = 'ntag-warn';
     quotaText = lang === 'zh' ? '个人份额待核对' : 'Personal shares pending';
   }
-  document.getElementById('kpiQuotaMain').innerHTML =
-    '<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>';
+  let kpiQuotaHtml = '';
+  if (isSubMode && !allPending && (overCnt > 0 || warnCnt > 0)) {
+    const membersList = d.members || [];
+    const poolPills = [
+      { key: 'gemini', fam: 'Gemini' },
+      { key: 'thirdParty', fam: 'Claude' },
+    ].map(({ key, fam }) => {
+      const pools = membersList.map((m) => m.subscriptionUsage?.[key]).filter((p) => p && p.available);
+      if (pools.length === 0) return '';
+      const pOver = pools.filter((p) => p.status === 'over').length;
+      const pFull = pools.filter((p) => p.status !== 'over' && Number(p.quotaUsedPct) >= 100).length;
+      const pWarn = pools.filter((p) => p.status === 'warn' && Number(p.quotaUsedPct) < 100).length;
+      let cls = 'ntag-good';
+      let lbl = lang === 'zh' ? fam + ' 正常' : fam + ' OK';
+      if (pOver > 0) {
+        cls = 'ntag-over';
+        lbl = lang === 'zh' ? fam + ' ' + pOver + ' 人超额' : fam + ' ' + pOver + ' over';
+      } else if (pFull > 0) {
+        cls = 'ntag-warn';
+        lbl = lang === 'zh' ? fam + ' ' + pFull + ' 人已满额' : fam + ' ' + pFull + ' full';
+      } else if (pWarn > 0) {
+        cls = 'ntag-warn';
+        lbl = lang === 'zh' ? fam + ' ' + pWarn + ' 人接近上限' : fam + ' ' + pWarn + ' near';
+      }
+      return '<span class="ntag ' + cls + '" style="font-size:11.5px;padding:3px 8px">' + esc(lbl) + '</span>';
+    }).filter(Boolean);
+    if (poolPills.length > 0) {
+      kpiQuotaHtml = poolPills.join('');
+    }
+  }
+  document.getElementById('kpiQuotaMain').innerHTML = kpiQuotaHtml ||
+    ('<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>');
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
   const hasOffline = (s.memberCount || 0) > (s.onlineCount || 0);
@@ -1388,7 +1519,10 @@ function renderBoard(d) {
     ribbon.innerHTML = activeSpenders.map((m) =>
       '<div class="ribbon-seg" data-jump-member="' + esc(m.id) + '" style="width:' + Math.max(1.5, m.sharePct) + '%;background:' + esc(m.color) + '" title="' + esc(m.name) + ' · ' + esc(t('colUsd')) + ' ' + fmtPct(m.sharePct, m.usedUsd) + '"></div>'
     ).join('');
-    legend.innerHTML = '<span title="' + esc(t('reportedShareHelp')) + '">' + esc(t('colUsd')) + '</span>' + activeSpenders.slice(0, 6).map((m) =>
+    const ribbonLabel = activeSpenders.length === 1
+      ? (lang === 'zh' ? '组内占比（仅 1 人已上报，非额度上限）' : 'Group split (1 active reporter, not quota limit)')
+      : (lang === 'zh' ? '组内占比（仅已上报成员间分布）' : 'Group split (among reported members)');
+    legend.innerHTML = '<span title="' + esc(t('reportedShareHelp')) + '">' + esc(ribbonLabel) + '</span>' + activeSpenders.slice(0, 6).map((m) =>
       '<span class="legend-item"><span class="dot" style="background:' + esc(m.color) + '"></span><span>' + esc(m.name) + '</span><strong class="mono" style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usedUsd) + '</strong>' +
       '</span>'
     ).join('');

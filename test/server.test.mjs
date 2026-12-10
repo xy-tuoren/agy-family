@@ -4493,3 +4493,118 @@ test('mobile settings modal enforces min-height: 0 scroll containers and backgro
   assert.match(html, /body\.modal-open\s*\{[^}]*overflow:\s*hidden\s*!important;/s);
   assert.match(html, /function syncModalScrollLock\(\)/);
 });
+
+test('subscription quota exact 100% boundary is warn (at limit) rather than over, and UI renders dual Gemini/Claude pool bars', async (t) => {
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  let clock = Date.UTC(2026, 11, 5, 12, 0, 0);
+  const weeklyResetAt = clock + 5 * 24 * 3_600_000;
+  const curHour = Math.floor(clock / 3_600_000) * 3_600_000;
+  const app = createApp({
+    db,
+    adminKey: 'adm-test-secret',
+    publicBaseUrl: 'https://dual.example.com',
+    nowFn: () => clock,
+  });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://dual.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'adm-test-secret' };
+
+  const mgr = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Master', role: 'manager', quotaPct: 50 },
+    })
+  ).json();
+  await req('/api/admin/members', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: { name: 'Teammate', role: 'member', quotaPct: 50 },
+  });
+
+  // 1. Exact 50% consumed on Claude vs 50% limit (100% used -> warn), 3.6% on Gemini (7.2% used -> ok)
+  const syncRes = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      usageThroughAt: clock,
+      syncedAt: clock,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 10_000_000 },
+      deviceId: 'dev_master',
+      buckets: [
+        { hourMs: curHour, source: 'desktop', model: 'Gemini 4 Neon', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 5 },
+        { hourMs: curHour, source: 'desktop', model: 'Claude Opus 5.5', inputTokens: 5_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 15 },
+      ],
+      subscriptionQuota: {
+        planTier: 'Google AI Ultra',
+        observedAt: clock,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.964, resetTime: new Date(weeklyResetAt).toISOString() },
+          '3p-weekly': { remainingFraction: 0.5, resetTime: new Date(weeklyResetAt).toISOString() },
+        },
+      },
+    },
+  });
+  assert.equal(syncRes.status, 200);
+
+  const boardExact = await (await req('/api/board?period=7d')).json();
+  const rowExact = boardExact.members.find((m) => m.id === mgr.member.id);
+  assert.equal(boardExact.summary.overQuotaCount, 0);
+  assert.equal(boardExact.summary.warnQuotaCount, 1);
+  assert.equal(rowExact.subscriptionUsage.gemini.memberPoolPct, 3.6);
+  assert.equal(rowExact.subscriptionUsage.gemini.status, 'ok');
+  assert.equal(rowExact.subscriptionUsage.thirdParty.memberPoolPct, 50);
+  assert.equal(rowExact.subscriptionUsage.thirdParty.quotaUsedPct, 100);
+  assert.equal(rowExact.subscriptionUsage.thirdParty.status, 'warn');
+  assert.equal(rowExact.quotaStatus, 'warn');
+
+  // 2. Strictly > 100% (51% / 50% = 102%) triggers 'over'
+  clock += 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      usageThroughAt: clock,
+      syncedAt: clock,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 21, allTimeTokens: 10_500_000 },
+      deviceId: 'dev_master',
+      buckets: [
+        { hourMs: curHour, source: 'desktop', model: 'Claude Opus 5.5', inputTokens: 5_500_000, outputTokens: 0, cacheReadTokens: 0, steps: 16 },
+      ],
+      subscriptionQuota: {
+        planTier: 'Google AI Ultra',
+        observedAt: clock,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.964, resetTime: new Date(weeklyResetAt).toISOString() },
+          '3p-weekly': { remainingFraction: 0.49, resetTime: new Date(weeklyResetAt).toISOString() },
+        },
+      },
+    },
+  });
+
+  const boardOver = await (await req('/api/board?period=7d')).json();
+  const rowOver = boardOver.members.find((m) => m.id === mgr.member.id);
+  assert.equal(boardOver.summary.overQuotaCount, 1);
+  assert.equal(rowOver.subscriptionUsage.thirdParty.status, 'over');
+  assert.equal(rowOver.quotaStatus, 'over');
+
+  // 3. Dashboard HTML includes dual-pool styles & rendering markers
+  const html = renderDashboardHtml();
+  assert.match(html, /\.meter-pools\s*\{/);
+  assert.match(html, /\.meter-pool-row\s*\{/);
+  assert.match(html, /\.meter-val-tag\s*\{/);
+  assert.match(html, /renderSubPoolBar\('Gemini'/);
+  assert.match(html, /renderSubPoolBar\('Claude'/);
+  assert.match(html, /人已满额/);
+  assert.match(html, /正常/);
+  assert.match(html, /组内占比/);
+});
