@@ -7,6 +7,7 @@
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-0EA5E9?style=flat-square">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
   <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
+  <a href="./CONTRIBUTING.md"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-10B981?style=flat-square"></a>
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
@@ -195,10 +196,19 @@ HOST=127.0.0.1 npm run serve
 
 ---
 
+## 欢迎贡献（PRs Welcome）
+
+用着哪里不顺手、遇到平台兼容问题，或者有顺手的小改进，都非常欢迎直接[提交 PR](https://github.com/xy-tuoren/agy-family/pulls) 或[开 Issue](https://github.com/xy-tuoren/agy-family/issues)！
+
+- **小修复 / 体验优化**：直接 Fork 提 PR 即可（尽量一个 PR 聚焦一件事），AI 辅助修改并测过的 PR 同样欢迎。
+- **较大功能或表结构改动**：建议先开 Issue 简单对齐方向，避免返工。
+- **合入前只需跑通 `npm test`**，无需手动改版本号或 `CHANGELOG.md`；合并时会保留原作者提交记录与贡献者标记。
+- 详细说明与项目边界（零依赖、隐私红线、D1 免费层友好）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+
 ## 反馈、鸣谢与开源协议
 
 - 遇到问题或有建议欢迎[提 Issue](https://github.com/xy-tuoren/agy-family/issues)，如果对你的家庭组有帮助欢迎点个 ⭐ Star！
-- 感谢 [LINUX DO](https://linux.do/) 社区各位佬友的反馈、交流与支持。
+- 感谢 [LINUX DO](https://linux.do/) 社区各位佬友及所有参与贡献的朋友。
 - 采用 [MIT](./LICENSE) 协议完全开源。
 
 ## Star History

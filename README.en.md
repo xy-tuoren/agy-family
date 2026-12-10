@@ -7,6 +7,7 @@
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-0EA5E9?style=flat-square">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
   <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
+  <a href="./CONTRIBUTING.md"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-10B981?style=flat-square"></a>
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
@@ -195,10 +196,19 @@ HOST=127.0.0.1 npm run serve
 
 ---
 
+## Contributing (PRs Welcome)
+
+Bug fixes, UI/mobile improvements, client compatibility patches, and documentation updates are all very welcome — feel free to [open a Pull Request](https://github.com/xy-tuoren/agy-family/pulls) or [start an Issue](https://github.com/xy-tuoren/agy-family/issues)!
+
+- **Small fixes & UX improvements**: Fork and open a focused PR directly (one topic per PR; tested AI-assisted PRs are welcome too).
+- **Larger features or schema/protocol changes**: Open an issue first to align on scope and keep things lightweight.
+- **Run `npm test` before submitting** — no need to bump version numbers or `CHANGELOG.md`. Original commits and contributor attribution are preserved on merge.
+- See [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup and project guardrails (zero dependencies, privacy boundaries, Cloudflare free-tier friendliness).
+
 ## Feedback, Acknowledgments &amp; License
 
 - Found a bug or have an idea? Please [open an issue](https://github.com/xy-tuoren/agy-family/issues). If `agy-family` helps your family group, a ⭐ star is appreciated!
-- Thanks to the [LINUX DO](https://linux.do/) community for feedback, discussions, and support.
+- Thanks to the [LINUX DO](https://linux.do/) community and all contributors for feedback, PRs, and support.
 - Released under the [MIT](./LICENSE) license — 100% open source.
 
 ## Star History
