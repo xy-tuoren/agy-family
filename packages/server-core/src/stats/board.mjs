@@ -430,6 +430,8 @@ export async function buildBoardPayload(
       quotaMode,
       quotaStatus: effectiveQuotaStatus,
       quotaProvisional: Boolean(subMember?.provisional),
+      quotaPct: qAlloc.quotaPct,
+      subscriptionUsage: subMember ? { gemini: subMember.gemini, thirdParty: subMember.thirdParty } : null,
       capStatus: capEval.status,
       capReason: win.period,
       resetAt: subMember?.resetAt || null,

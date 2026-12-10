@@ -939,13 +939,23 @@ function renderMemberRows(d) {
       ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
     const lockInfo = m.lock || null;
+    const lockScopedPool = Array.isArray(lockInfo?.lockedPools) && lockInfo.lockedPools.length === 1 ? lockInfo.lockedPools[0] : null;
+    const lockLabel = lockInfo?.source === 'manual'
+      ? t('lockedTag')
+      : lockScopedPool === 'thirdParty'
+        ? (lang === 'zh' ? '🔒 Claude 已锁' : '🔒 Claude locked')
+        : lockScopedPool === 'gemini'
+          ? (lang === 'zh' ? '🔒 Gemini 已锁' : '🔒 Gemini locked')
+          : t('autoLockedTag');
+    const lockTip = lockInfo?.source === 'manual'
+      ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked by manager')
+      : lockScopedPool === 'thirdParty'
+        ? (lang === 'zh' ? 'Claude 超额自动锁定（Gemini 池仍可正常使用，重置后自动恢复）' : 'Claude auto-locked (Gemini pool remains usable until reset)')
+        : lockScopedPool === 'gemini'
+          ? (lang === 'zh' ? 'Gemini 超额自动锁定（Claude 池仍可正常使用，重置后自动恢复）' : 'Gemini auto-locked (Claude pool remains usable until reset)')
+          : (lang === 'zh' ? '超额自动锁定（重置后自动恢复）' : 'Auto-locked due to quota limit');
     const lockTag = lockInfo?.locked
-      ? '<span class="ntag ntag-over" title="' + esc(
-          (lockInfo.source === 'manual'
-            ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked by manager')
-            : (lang === 'zh' ? '超额自动锁定（重置后自动恢复）' : 'Auto-locked due to quota limit')) +
-          (lockInfo.reason ? ' · ' + lockInfo.reason : '')
-        ) + '">' + esc(lockInfo.source === 'manual' ? t('lockedTag') : t('autoLockedTag')) + '</span>'
+      ? '<span class="ntag ntag-over" title="' + esc(lockTip + (lockInfo.reason ? ' · ' + lockInfo.reason : '')) + '">' + esc(lockLabel) + '</span>'
       : '';
     // Only surface non-normal account states as loud pills on Row 1; verified accounts show a clean green check beside email on Row 2.
     const acctAlertTag = m.accountStatus === 'mismatch'

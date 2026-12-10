@@ -9,6 +9,8 @@ import {
   agyHooksPath,
   agySkillPath,
   buildHookCommand,
+  classifyHookModelPool,
+  doesLockApplyToModel,
   FAMILY_HOOK_NAME,
   handlePreInvocation,
   handleStop,
@@ -534,4 +536,161 @@ test('PreInvocation client lock enforcement across IDE, Antigravity 2.0 App, and
     db.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('per-pool model-aware auto-lock: Claude over-quota blocks Claude/auto, allows Gemini without lock.bypassed, and full-locks 0% or dual-pool over', async (t) => {
+  const { createApp } = await import('../packages/server-core/src/index.mjs');
+  const { createSqliteAdapter } = await import('../packages/server-node/src/db-sqlite.mjs');
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+
+  assert.equal(classifyHookModelPool('gemini-4-carbon-high'), 'gemini');
+  assert.equal(classifyHookModelPool('Claude Opus 5.5'), 'thirdParty');
+  assert.equal(classifyHookModelPool('gpt-5.4'), 'thirdParty');
+  assert.equal(classifyHookModelPool('auto'), '');
+  assert.equal(doesLockApplyToModel({ locked: true, source: 'auto-quota', lockedPools: ['thirdParty'] }, 'gemini-4-neon', 1000), false);
+  assert.equal(doesLockApplyToModel({ locked: true, source: 'auto-quota', lockedPools: ['thirdParty'] }, 'claude-sonnet-4-6', 1000), true);
+  assert.equal(doesLockApplyToModel({ locked: true, source: 'auto-quota', lockedPools: ['thirdParty'] }, 'auto', 1000), true);
+  assert.equal(doesLockApplyToModel({ locked: true, source: 'manual' }, 'gemini-4-neon', 1000), true);
+
+  const home = mkdtempSync(join(tmpdir(), 'agf-pool-lock-'));
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  let clock = Date.UTC(2026, 11, 8, 12, 0, 0);
+  const hour = 3_600_000;
+  const curHour = Math.floor(clock / hour) * hour;
+  const resetIso = new Date(clock + 4 * 24 * hour).toISOString();
+  const app = createApp({ db, adminKey: 'pl-key', publicBaseUrl: 'https://pl.example.com', nowFn: () => clock });
+  const appFetch = (url, init) => app(new Request(url, init));
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(new Request(`https://pl.example.com${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    }));
+  const adminHeaders = { 'X-Admin-Key': 'pl-key' };
+
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { overQuotaAction: 'auto-lock' } });
+  const mgr = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mgr', role: 'manager', quotaPct: 50 } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob', role: 'member', email: 'bob@gmail.com', quotaPct: 50 } })).json();
+  const web = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'WebOnly', role: 'member', quotaPct: 0 } })).json();
+
+  // Baseline + Bob exceeds Claude (52% / 50% = 104% over) while Gemini is healthy (4% / 50% = 8% ok)
+  const bobHash = hashEmailSha256('bob@gmail.com');
+  const syncAt = (ts, dev, steps, tokens, buckets, subQuota, emailHash = '') => ({
+    deviceId: dev,
+    syncedAt: ts,
+    usageThroughAt: ts,
+    lookbackDays: 31,
+    odometer: { dbFiles: 1, allTimeSteps: steps, allTimeTokens: tokens },
+    buckets,
+    ...(emailHash ? { account: { emailHash } } : {}),
+    ...(subQuota ? { subscriptionQuota: subQuota } : {}),
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: syncAt(clock, 'dev_mgr', 1, 10_000, [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 10_000, steps: 1 }], {
+      observedAt: clock,
+      buckets: {
+        'gemini-weekly': { remainingFraction: 0.96, resetTime: resetIso },
+        '3p-weekly': { remainingFraction: 0.48, resetTime: resetIso },
+      },
+    }),
+  });
+  const bobSync1 = await (await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: syncAt(clock, 'dev_bob', 12, 5_000_000, [
+      { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 5_000_000, steps: 12 },
+    ], null, bobHash),
+  })).json();
+  assert.equal(bobSync1.member.lock.locked, true);
+  assert.equal(bobSync1.member.lock.source, 'auto-quota');
+  assert.deepEqual(bobSync1.member.lock.lockedPools, ['thirdParty']);
+
+  const cfgDir = join(home, '.config', 'agy-family');
+  mkdirSync(cfgDir, { recursive: true });
+  writeFileSync(
+    join(cfgDir, 'client.json'),
+    JSON.stringify({ url: 'https://pl.example.com', token: bob.token, memberId: bob.member.id, expectedEmailHash: bobHash }),
+    'utf8',
+  );
+
+  // 1. Claude & auto models are blocked with switch-to-Gemini guidance; Gemini passes through!
+  const claudeBlocked = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'Refactor', modelName: 'claude-sonnet-4-6', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 1000 },
+  );
+  assert.equal(claudeBlocked.terminationBehavior, 'terminate');
+  assert.match(claudeBlocked.injectSteps[0].errorMessage.userMessage, /Claude/);
+  assert.match(claudeBlocked.injectSteps[0].errorMessage.userMessage, /切.*Gemini/);
+
+  const autoBlocked = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'Refactor', modelName: 'auto', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 2000 },
+  );
+  assert.equal(autoBlocked.terminationBehavior, 'terminate');
+
+  const geminiPass = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'Refactor', modelName: 'gemini-4-carbon-high', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 3000 },
+  );
+  assert.deepEqual(geminiPass, {}, 'Gemini must remain usable when only Claude pool is auto-locked');
+
+  const geminiMidPass = await handlePreInvocation(
+    { invocationNum: 2, lastUserInput: 'Refactor', modelName: 'gemini-4-carbon-high', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 4000 },
+  );
+  assert.deepEqual(geminiMidPass, {}, 'Mid-turn Gemini calls must also pass while only Claude is auto-locked');
+
+  // 2. /family slash shows scoped Claude lock badge and 0% web-only member label
+  const famOut = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: '/family', modelName: 'claude-sonnet-4-6', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 5000 },
+  );
+  assert.equal(famOut.terminationBehavior, 'terminate');
+  assert.match(famOut.injectSteps[0].errorMessage.userMessage, /🔒Claude已锁/);
+  assert.match(famOut.injectSteps[0].errorMessage.userMessage, /不分配 \(0%·仅网页端\)/);
+
+  // 3. After 3-min grace, syncing additional Gemini usage must NOT raise lock.bypassed;
+  //    syncing additional Claude usage MUST raise lock.bypassed!
+  clock += 4 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: syncAt(clock, 'dev_bob', 15, 5_100_000, [
+      { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 5_000_000, steps: 12 },
+      { hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 100_000, steps: 3 },
+    ], null, bobHash),
+  });
+  const bypassAfterGemini = await db.all("SELECT * FROM integrity_events WHERE member_id = ? AND kind = 'lock.bypassed'", [bob.member.id]);
+  assert.equal(bypassAfterGemini.length, 0, 'Legitimate Gemini usage while only Claude is locked must not fire lock.bypassed');
+
+  clock += 4 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: syncAt(clock, 'dev_bob', 18, 5_500_000, [
+      { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 5_400_000, steps: 15 },
+      { hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 100_000, steps: 3 },
+    ], null, bobHash),
+  });
+  const bypassAfterClaude = await db.all("SELECT * FROM integrity_events WHERE member_id = ? AND kind = 'lock.bypassed'", [bob.member.id]);
+  assert.equal(bypassAfterClaude.length, 1, 'Continued Claude usage while Claude is locked must fire lock.bypassed');
+  assert.match(bypassAfterClaude[0].summary, /Claude 超额自动锁定/);
+
+  // 4. Explicit 0% web-only member who consumes Claude gets FULL lock (no lockedPools exemption for Gemini)
+  const webSync = await (await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${web.token}` },
+    body: syncAt(clock, 'dev_web', 2, 100_000, [
+      { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 100_000, steps: 2 },
+    ]),
+  })).json();
+  assert.equal(webSync.member.lock.locked, true);
+  assert.equal(webSync.member.lock.lockedPools, undefined, '0% web-only members must be full-locked across all models on misuse');
 });

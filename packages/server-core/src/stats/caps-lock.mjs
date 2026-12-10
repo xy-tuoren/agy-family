@@ -263,6 +263,8 @@ export function evaluateMemberLockState({
   quotaMode = 'relative',
   quotaStatus = 'ok',
   quotaProvisional = false,
+  quotaPct = null,
+  subscriptionUsage = null,
   capStatus = 'ok',
   capReason = '',
   resetAt = null,
@@ -318,15 +320,38 @@ export function evaluateMemberLockState({
     const confirmedCapOver =
       capStatus === 'over' && (quotaMode === 'relative' || hasExplicitMemberCap);
     if (confirmedQuotaOver || confirmedCapOver) {
+      // In dual-pool subscription mode, when only one pool (e.g. tiny Claude pool) is exceeded
+      // while the other pool still has quota available, scope auto-lock to that pool so the member
+      // can switch models (e.g. back to Gemini) instead of getting locked out completely.
+      // Explicit 0% web-only members and explicit USD cap breaches remain full-locked.
+      let lockedPools = null;
+      let effectiveResetAt = resetAt;
+      const isZeroQuota = quotaPct !== null && quotaPct !== undefined && Number(quotaPct) === 0;
+      if (confirmedQuotaOver && !confirmedCapOver && !isZeroQuota && quotaMode === 'subscription' && subscriptionUsage) {
+        const gPool = subscriptionUsage.gemini;
+        const tpPool = subscriptionUsage.thirdParty;
+        const gAvail = Boolean(gPool?.available);
+        const cAvail = Boolean(tpPool?.available);
+        const gOver = gAvail && gPool.status === 'over';
+        const cOver = cAvail && tpPool.status === 'over';
+        if (cOver && !gOver && gAvail) {
+          lockedPools = ['thirdParty'];
+          effectiveResetAt = tpPool.resetAt || resetAt;
+        } else if (gOver && !cOver && cAvail) {
+          lockedPools = ['gemini'];
+          effectiveResetAt = gPool.resetAt || resetAt;
+        }
+      }
       return {
         locked: true,
         source: confirmedQuotaOver ? 'auto-quota' : 'auto-cap',
         mode: 'auto',
         rawMode,
         reason: '',
-        until: confirmedQuotaOver && resetAt && Number(resetAt) > now ? Number(resetAt) : null,
+        until: confirmedQuotaOver && effectiveResetAt && Number(effectiveResetAt) > now ? Number(effectiveResetAt) : null,
         lockedAt: null,
         capReason: confirmedCapOver ? String(capReason || '') : '',
+        ...(lockedPools ? { lockedPools } : {}),
         policy,
       };
     }

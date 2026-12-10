@@ -314,7 +314,7 @@ async function loadAdmin() {
           '</div>' +
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空自动均分 · 0 = 仅网页端不分配' : 'Blank = auto-equal · 0 = web-only (no share)') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
-            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:34px;padding:3px" /></div>' +
+            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#0891b2') + '" style="height:34px;padding:3px" /></div>' +
           '</div>' +
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('lockModeLbl')) + '</label><select data-f="lockMode"><option value="auto"' + (curLockMode === 'auto' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '跟随全局策略（默认）' : 'Follow group policy') + '</option><option value="locked"' + (curLockMode === 'locked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '手动锁定（客户端拦截）' : 'Manual lock (block client)') + '</option><option value="unlocked"' + (curLockMode === 'unlocked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '豁免自动锁（允许继续用）' : 'Exempt from auto-lock') + '</option></select></div>' +

@@ -96,6 +96,8 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       quotaMode: todayBoard.summary.quotaMode,
       quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
       quotaProvisional: Boolean(todayMember?.quotaProvisional),
+      quotaPct: todayMember ? todayMember.quotaPct : null,
+      subscriptionUsage: todayMember?.subscriptionUsage || null,
       capStatus: capSnap.capStatus,
       capReason: capSnap.capReason,
       resetAt,
@@ -369,6 +371,8 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
     const writeStmts = [];
     const rollbackFindings = [];
     const increasedPools = new Set();
+    const bypassIncreasedPools = new Set();
+    let bypassHasUnclassified = false;
     const prevMemberLastSeenAt = Number(member.last_seen_at) || 0;
     let addedSteps = 0;
     let addedTokens = 0;
@@ -402,6 +406,9 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           addedTokens += deltaTok;
           addedUsd += deltaUsd;
           if (nb.normalizedHour > maxIncreasedBucketHour) maxIncreasedBucketHour = nb.normalizedHour;
+          const bpk = classifyQuotaPoolForModel(normalizeModelName(nb.model));
+          if (bpk) bypassIncreasedPools.add(bpk);
+          else bypassHasUnclassified = true;
         }
         if (curTok >= prevTok + 1000 || nb.estUsd >= prevEstUsd + 0.05) {
           const pk = classifyQuotaPoolForModel(normalizeModelName(nb.model));
@@ -836,13 +843,21 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           quotaMode: preBoard.summary.quotaMode,
           quotaStatus: preMember ? preMember.quotaStatus : 'ok',
           quotaProvisional: Boolean(preMember?.quotaProvisional),
+          quotaPct: preMember ? preMember.quotaPct : null,
+          subscriptionUsage: preMember?.subscriptionUsage || null,
           capStatus: preCaps.capStatus,
           capReason: preCaps.capReason,
           resetAt: preBoard.summary.quotaResetAt || null,
           now,
         });
         if (preLock.locked) {
-          bypassKindLabel = preLock.source === 'auto-cap' ? '超限自动锁定' : '超额自动锁定';
+          const scopedPools = Array.isArray(preLock.lockedPools) && preLock.lockedPools.length > 0 ? preLock.lockedPools : null;
+          if (!scopedPools || bypassHasUnclassified || scopedPools.some((p) => bypassIncreasedPools.has(p))) {
+            const poolScopeLabel = scopedPools?.length === 1
+              ? (scopedPools[0] === 'thirdParty' ? 'Claude ' : 'Gemini ')
+              : '';
+            bypassKindLabel = preLock.source === 'auto-cap' ? '超限自动锁定' : `${poolScopeLabel}超额自动锁定`;
+          }
         }
       }
 
@@ -991,6 +1006,8 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       quotaMode: todayBoard.summary.quotaMode,
       quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
       quotaProvisional: Boolean(todayMember?.quotaProvisional),
+      quotaPct: todayMember ? todayMember.quotaPct : null,
+      subscriptionUsage: todayMember?.subscriptionUsage || null,
       capStatus: capSnap.capStatus,
       capReason: capSnap.capReason,
       resetAt: syncResetAt,

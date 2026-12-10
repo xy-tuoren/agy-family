@@ -902,9 +902,14 @@ export async function maybeAlertMemberQuotaThresholds({
       alertPrefix = `本轮${poolLabel}`;
       modeLabel = poolProgressNote;
     }
+    const lockedPools = Array.isArray(tm.lock?.lockedPools) && tm.lock.lockedPools.length === 1 ? tm.lock.lockedPools[0] : null;
     const autoLockedSuffix =
       isOver && tm.lock?.locked && tm.lock.source === 'auto-quota'
-        ? '（已自动在客户端锁定该成员，额度重置后自动恢复）'
+        ? lockedPools === 'thirdParty'
+          ? '（已自动在客户端暂停该成员的 Claude 模型，切回 Gemini 仍可继续使用，额度重置后自动恢复）'
+          : lockedPools === 'gemini'
+            ? '（已自动在客户端暂停该成员的 Gemini 模型，切回 Claude 仍可继续使用，额度重置后自动恢复）'
+            : '（已自动在客户端锁定该成员，额度重置后自动恢复）'
         : '';
     await sendDedupedAlert({
       db,

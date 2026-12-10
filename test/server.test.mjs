@@ -4644,13 +4644,19 @@ test('0% quota share supports web-only family members without consuming remainde
   assert.deepEqual(qOver.get('w1'), { quotaPct: 0, isAutoQuota: false });
   assert.ok(qOver.get('a').quotaPct > 0 && qOver.get('c').quotaPct > 0);
 
-  // 2. evaluateQuotaProgress handles explicit 0 without falsy fallback to 100 or Infinity
+  // 2. evaluateQuotaProgress handles explicit 0 without falsy fallback to 100 or Infinity,
+  //    and pool mode aligns exact 100% boundary to warn (strictly > 100% -> over)
   const poolZeroIdle = evaluateQuotaProgress({ usedUsd: 0, totalUsd: 10, quotaPct: 0, memberCount: 3, poolTotalCredits: 1000 });
   assert.equal(poolZeroIdle.quotaStatus, 'ok');
   assert.equal(poolZeroIdle.quotaUsedPct, 0);
   const poolZeroUsed = evaluateQuotaProgress({ usedUsd: 1, totalUsd: 10, quotaPct: 0, memberCount: 3, poolTotalCredits: 1000, creditsPerUsd: 100 });
   assert.equal(poolZeroUsed.quotaStatus, 'over');
   assert.ok(Number.isFinite(poolZeroUsed.quotaUsedPct) && poolZeroUsed.quotaUsedPct > 100);
+  const poolExact100 = evaluateQuotaProgress({ usedUsd: 5, totalUsd: 10, quotaPct: 50, memberCount: 2, poolTotalCredits: 1000, creditsPerUsd: 100 });
+  assert.equal(poolExact100.quotaUsedPct, 100);
+  assert.equal(poolExact100.quotaStatus, 'warn');
+  const poolOver100 = evaluateQuotaProgress({ usedUsd: 5.1, totalUsd: 10, quotaPct: 50, memberCount: 2, poolTotalCredits: 1000, creditsPerUsd: 100 });
+  assert.equal(poolOver100.quotaStatus, 'over');
 
   const relZeroIdle = evaluateQuotaProgress({ usedUsd: 0, totalUsd: 10, quotaPct: 0, memberCount: 3 });
   assert.equal(relZeroIdle.quotaStatus, 'ok');

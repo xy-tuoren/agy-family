@@ -404,6 +404,14 @@ async function isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, n
   }
 }
 
+export function classifyHookModelPool(modelName) {
+  const s = String(modelName || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'default') return '';
+  if (/claude|opus|sonnet|haiku|fable|gpt/.test(s)) return 'thirdParty';
+  if (s.includes('gemini')) return 'gemini';
+  return '';
+}
+
 function isEffectiveLockActive(lock, now) {
   if (!lock || lock.locked !== true) return false;
   const until = Number(lock.until) || 0;
@@ -411,21 +419,47 @@ function isEffectiveLockActive(lock, now) {
   return true;
 }
 
+export function doesLockApplyToModel(lock, modelName, now = Date.now()) {
+  if (!isEffectiveLockActive(lock, now)) return false;
+  const scopedPools = Array.isArray(lock.lockedPools)
+    ? lock.lockedPools.filter((p) => p === 'gemini' || p === 'thirdParty')
+    : [];
+  if (scopedPools.length === 0) return true;
+  const modelPool = classifyHookModelPool(modelName);
+  // Fail-closed when modelName is empty or "auto" (could route into the locked pool);
+  // explicitly selecting the remaining healthy pool (e.g. Gemini when Claude is locked) passes through!
+  if (!modelPool) return true;
+  return scopedPools.includes(modelPool);
+}
+
 function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
   const parts = [];
   const src = String(lock?.source || 'manual');
   const reason = sanitizePlainInline(lock?.reason || '', 160);
+  const scopedPools = Array.isArray(lock?.lockedPools)
+    ? lock.lockedPools.filter((p) => p === 'gemini' || p === 'thirdParty')
+    : [];
+  const singleLockedPool = src === 'auto-quota' && scopedPools.length === 1 ? scopedPools[0] : '';
   if (src === 'manual') {
     parts.push(`家庭组管理员已手动锁定当前成员${reason ? `（原因：${reason}）` : ''}。`);
   } else if (src === 'auto-quota') {
     const qUsed = statusSnapshot?.quotaUsedPct;
     const pUsed = statusSnapshot?.poolUsedPct;
     const qPct = statusSnapshot?.quotaPct;
-    const detail =
-      qUsed != null && pUsed != null && qPct != null
+    const isZeroQ = qPct !== null && qPct !== undefined && Number(qPct) === 0;
+    const detail = isZeroQ
+      ? (pUsed != null ? `（当前分配份额为 0%，已消耗共享池 ${numSafe(pUsed)}%）` : '（当前分配份额为 0%）')
+      : qUsed != null && pUsed != null && qPct != null
         ? `（已用个人限额 ${numSafe(qUsed)}%，占共享池 ${numSafe(pUsed)}% / 分配份额 ${numSafe(qPct)}%）`
         : '';
-    parts.push(`本轮家庭组共享额度已达到约定上限${detail}，已按管理员策略自动暂停使用。`);
+    if (singleLockedPool) {
+      const lockedName = singleLockedPool === 'thirdParty' ? 'Claude' : 'Gemini';
+      parts.push(`本轮家庭组 ${lockedName} 共享额度已超出约定上限${detail}，已按管理员策略自动暂停 ${lockedName} 模型。`);
+    } else if (isZeroQ) {
+      parts.push(`当前成员未分配 Antigravity 额度${detail}，已按管理员策略自动暂停使用。`);
+    } else {
+      parts.push(`本轮家庭组共享额度已达到约定上限${detail}，已按管理员策略自动暂停使用。`);
+    }
   } else if (src === 'auto-cap') {
     parts.push('已达到家庭组管理员设置的消费上限，已按策略自动暂停使用。');
   } else {
@@ -436,9 +470,16 @@ function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
     parts.push(`预计 ${fmtResetCdShort(until - now)} 后自动恢复。`);
   }
   const link = boardLinkFromConfig(cfg);
-  parts.push(
-    `如需继续使用，请切换到自己的非家庭组 Google 账号（切号后自动放行），或联系管理员在后台解锁；输入 /family 可查看详情${link ? `（${link}）` : ''}。`,
-  );
+  if (singleLockedPool) {
+    const altName = singleLockedPool === 'thirdParty' ? 'Gemini' : 'Claude';
+    parts.push(
+      `当前 ${altName} 池仍有可用额度，请显式切换为 ${altName} 模型即可继续使用（或切换到非家庭组 Google 账号，输入 /family 查看详情${link ? `：${link}` : ''}）。`,
+    );
+  } else {
+    parts.push(
+      `如需继续使用，请切换到自己的非家庭组 Google 账号（切号后自动放行），或联系管理员在后台解锁；输入 /family 可查看详情${link ? `（${link}）` : ''}。`,
+    );
+  }
   return `🔒 agy-family 已拦截本次请求（0 Tokens）：${parts.join(' ')}`;
 }
 
@@ -623,10 +664,22 @@ function formatStatusText(board, cfg) {
         : m.accountStatus === 'verified'
           ? ' · ✓家庭组号'
           : '';
-    const lockBadge = m.lock?.locked ? ' · 🔒已锁定' : '';
+    const lockScopedPool = Array.isArray(m.lock?.lockedPools) && m.lock.lockedPools.length === 1 ? m.lock.lockedPools[0] : '';
+    const lockBadge = m.lock?.locked
+      ? lockScopedPool === 'thirdParty'
+        ? ' · 🔒Claude已锁'
+        : lockScopedPool === 'gemini'
+          ? ' · 🔒Gemini已锁'
+          : ' · 🔒已锁定'
+      : '';
+    const isZeroQ = m.quotaPct === 0 && !m.isAutoQuota;
     const statusStr =
-      (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + lockBadge + acctBadge;
-    const progress = qStatus === 'pending' ? `待核对（分配 ${qPct}%）` : `${makeBar(Math.min(100, qUsed))} 份额 ${qPct}%`;
+      (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : isZeroQ && !m.lastSeenAt ? '⚪ 0%未接入' : '⚪ 离线') + lockBadge + acctBadge;
+    const progress = qStatus === 'pending'
+      ? `待核对（分配 ${qPct}%）`
+      : isZeroQ
+        ? (qStatus === 'over' ? `已耗 ${numSafe(m.poolUsedPct ?? m.sharePct)}% / 限额 0%` : '不分配 (0%·仅网页端)')
+        : `${makeBar(Math.min(100, qUsed))} 份额 ${qPct}%`;
     lines.push(`- ${nameStr} | ${statusStr} | ${progress} | 占比 ${numSafe(m.sharePct)}% | ${numSafe(m.usedTokens)} / ${numSafe(m.steps)}`);
   }
 
@@ -687,7 +740,7 @@ export async function handlePreInvocation(
     if (!cfg?.url || !cfg?.token) return {};
     const lastRes = readJsonSafe(lastResPath);
     const lockSnap = await resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork: true });
-    if (isEffectiveLockActive(lockSnap?.lock, now)) {
+    if (doesLockApplyToModel(lockSnap?.lock, payload.modelName, now)) {
       const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
       if (!personal) {
         return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
@@ -705,7 +758,7 @@ export async function handlePreInvocation(
     if (!cfg?.url) return {};
 
     const lockSnap = await resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork: true });
-    if (isEffectiveLockActive(lockSnap?.lock, now)) {
+    if (doesLockApplyToModel(lockSnap?.lock, payload.modelName, now)) {
       const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
       if (!personal) {
         return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
@@ -990,8 +1043,17 @@ export async function handlePreInvocation(
           : m.quotaMode === 'subscription'
             ? `本轮周限额估算已用 ${numSafe(m.quotaUsedPct)}%（占总池 ${numSafe(m.poolUsedPct)}% / 分配份额 ${numSafe(m.quotaPct ?? 100)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
             : `今日占比 ${numSafe(m.sharePct)}%（分配份额 ${numSafe(m.quotaPct ?? 100)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`;
+      const scopedPool = Array.isArray(m.lock?.lockedPools) && m.lock.lockedPools.length === 1 ? m.lock.lockedPools[0] : '';
       const lockSuffix = isEffectiveLockActive(m.lock, now)
-        ? `\n\n🔒 客户端锁定生效中：${m.lock.source === 'manual' ? '管理员已手动锁定' : '已触发超额自动锁定'}${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}。`
+        ? `\n\n🔒 客户端锁定生效中：${
+            m.lock.source === 'manual'
+              ? '管理员已手动锁定'
+              : scopedPool === 'thirdParty'
+                ? 'Claude 池已触发超额自动锁定（切回 Gemini 模型仍可继续使用）'
+                : scopedPool === 'gemini'
+                  ? 'Gemini 池已触发超额自动锁定（切回 Claude 模型仍可继续使用）'
+                  : '已触发超额自动锁定'
+          }${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}。`
         : '';
       return buildZeroTokenResponse(
         `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} ${numSafe(res?.acceptedBuckets)} 桶）· ${sanitizePlainInline(m.name || cfg.memberName || '本人', 40)}${acctSuffix} ${quotaDetail}${lockSuffix}${verSuffix}${res?.expiredBucketCount ? '\n\n' + expiredUsageNotice(res.expiredBucketCount) : ''}${res?.lowerBoundBucketCount ? '\n\n' + recoveryLimitNotice(res.lowerBoundBucketCount) : ''}`,

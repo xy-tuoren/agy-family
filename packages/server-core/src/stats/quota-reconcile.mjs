@@ -746,7 +746,7 @@ export function evaluateQuotaProgress({
       : (memberQuotaCredits > 0 ? roundPct((usedCredits / memberQuotaCredits) * 100) : 0);
     const status = isZeroQuota
       ? (usedCredits > 0 ? 'over' : 'ok')
-      : quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= (Number(warnPct) || 80) ? 'warn' : 'ok';
+      : quotaUsedPct > 100 ? 'over' : quotaUsedPct >= (Number(warnPct) || 80) ? 'warn' : 'ok';
     return {
       quotaMode: 'pool',
       sharePct,
