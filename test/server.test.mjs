@@ -4485,3 +4485,11 @@ test('device_version_state migration preserves newer recovered devices and UI su
   assert.match(singleEn, /1 device needs updating/);
   assert.match(singleEn, /class="btn btn-sm" data-recovery-copy="agy-family update"/);
 });
+
+test('mobile settings modal enforces min-height: 0 scroll containers and background scroll lock', () => {
+  const html = renderDashboardHtml();
+  assert.match(html, /\.settings-main\s*\{[^}]*min-height:\s*0;/s);
+  assert.match(html, /\.settings-body\s*\{[^}]*min-height:\s*0;[^}]*overscroll-behavior:\s*contain;/s);
+  assert.match(html, /body\.modal-open\s*\{[^}]*overflow:\s*hidden\s*!important;/s);
+  assert.match(html, /function syncModalScrollLock\(\)/);
+});

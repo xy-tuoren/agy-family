@@ -660,9 +660,15 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     justify-content: center;
     align-items: center;
     padding: 20px;
+    overscroll-behavior: contain;
     z-index: 50;
   }
   .overlay.open { display: flex; }
+  html.modal-open,
+  body.modal-open {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
 
   .settings-modal {
     width: min(900px, 95vw);
@@ -677,6 +683,7 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     width: min(460px, 94vw);
     height: auto;
     max-height: 90vh;
+    max-height: 90dvh;
   }
   .settings-modal.is-locked .settings-sidebar {
     display: none;
@@ -751,6 +758,8 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     background: var(--surface-card);
   }
   .settings-topbar {
@@ -765,8 +774,12 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .settings-pane-title { font-size: 14px; font-weight: 600; color: var(--ink); }
   .settings-body {
     flex: 1;
+    min-height: 0;
     padding: 18px 22px 28px;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     scrollbar-gutter: stable;
   }
   .tab-pane { display: none; }
@@ -779,6 +792,9 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     width: min(560px, 100%);
     max-height: 86vh;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     background: var(--surface-card);
     border: 1px solid var(--hairline-strong);
     border-radius: var(--r-lg);
@@ -1299,12 +1315,12 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     .svg-wrap { min-height: 150px; }
     .svg-chart { max-height: 200px; }
     .detail-grid { grid-template-columns: minmax(0, 1fr); }
-    .settings-modal { flex-direction: column; height: 90vh; max-height: 90dvh; }
-    .settings-modal.is-locked { height: auto; }
+    .settings-modal { flex-direction: column; height: 90vh; height: 90dvh; max-height: 90dvh; }
+    .settings-modal.is-locked { height: auto; max-height: 90vh; max-height: 90dvh; }
     .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; gap: 6px; }
     .sidebar-head { padding: 0 4px 6px; margin-bottom: 4px; }
     .sidebar-ver { display: none; }
-    .sidebar-nav { flex-direction: row; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    .sidebar-nav { flex-direction: row; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x; padding-bottom: 2px; }
     .sidebar-nav button { width: auto; white-space: nowrap; flex-shrink: 0; }
   }
   @media (max-width: 640px) {
@@ -1385,9 +1401,9 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
 
     /* Mobile Modals & Date Picker */
     .overlay { padding: 8px; align-items: flex-end; }
-    .settings-modal { width: 100%; height: 92dvh; border-radius: var(--r-lg); }
-    .settings-modal.is-locked { width: 100%; height: auto; }
-    .settings-body { padding: 12px 14px; }
+    .settings-modal { width: 100%; height: 92vh; height: 92dvh; max-height: 92dvh; border-radius: var(--r-lg); }
+    .settings-modal.is-locked { width: 100%; height: auto; max-height: 90vh; max-height: 90dvh; }
+    .settings-body { padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px)); }
     .settings-header { padding: 10px 14px; }
     .mq-admin-grid { grid-template-columns: minmax(0, 1fr); }
     .row-2, .row-3 { grid-template-columns: minmax(0, 1fr); }
