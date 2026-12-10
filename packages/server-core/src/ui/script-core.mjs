@@ -38,13 +38,13 @@ const I18N = {
     tabMembers: '家庭成员', tabMaster: '主号订阅', tabRules: '配额与规则', tabNotify: '通知设置', tabAudit: '防篡改审计',
     addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '主号（家庭组管理员）',
     roleManagerShort: '主号', color: '标识色',
-    quotaPctLbl: '配额比例 (%) · 留空自动均分',
+    quotaPctLbl: '配额比例 (%) · 留空自动均分 · 0 = 不分配',
     emailLbl: '家庭组 Google 邮箱（选填 · 默认在看板展示，可在规则中开启脱敏遮挡；切其他号自动免计）',
     acctVerified: '✓ 家庭组号', acctMismatch: '非家庭组号 · 免计', acctPending: '待核验',
     genInvite: '创建成员并生成邀请码', memberList: '已添加成员',
     masterQuotaHead: '主号实时订阅额度', clearMasterQuota: '清除记录',
     masterQuickSyncHead: '立即同步订阅额度', copyCmd: '复制',
-    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；限额随主号周额度重置自动归零，历史用量永久保留。',
+    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；可将仅享受网页端（如 Gemini Web / Google One）、不含 Antigravity 额度的成员设为 0%，不占共享池份额且不阻断校准，一旦误用 Antigravity 将立即标红超额。限额随主号周额度重置自动归零，历史用量永久保留。',
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
     overQuotaActionLbl: '超额客户端管控策略（IDE / App / CLI 生效）',
     overQuotaActionHint: '仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。',
@@ -87,13 +87,13 @@ const I18N = {
     tabMembers: 'Members', tabMaster: 'Master quota', tabRules: 'Quotas & rules', tabNotify: 'Notifications', tabAudit: 'Integrity audit',
     addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Master (Family Manager)',
     roleManagerShort: 'Master', color: 'Color',
-    quotaPctLbl: 'Quota share (%) · blank = auto-equal',
+    quotaPctLbl: 'Quota share (%) · blank = auto · 0 = none',
     emailLbl: 'Family Google email (optional · shown on board unless masking is enabled; skips non-family accounts)',
     acctVerified: '✓ Family acct', acctMismatch: 'Other acct · paused', acctPending: 'Acct pending',
     genInvite: 'Add member & generate invite', memberList: 'Current members',
     masterQuotaHead: 'Live Master Subscription Quota', clearMasterQuota: 'Clear',
     masterQuickSyncHead: 'Sync Quota Now', copyCmd: 'Copy',
-    rulesNote: 'Follows Google Family Group rules (up to 6: 1 master + 5 members). Total share is 100%: pin custom % per member and unassigned members auto-inherit the remainder; limits auto-reset with the master weekly quota while usage history stays recorded.',
+    rulesNote: 'Follows Google Family Group rules (up to 6: 1 master + 5 members). Total share is 100%: pin custom % per member and unassigned members auto-inherit the remainder; set 0% for web-only members (e.g. Gemini Web / Google One) who do not share Antigravity quota — excluded from pool split and offline/coverage noise, while any Antigravity usage immediately flags over-quota. Limits auto-reset with the master weekly quota while usage history stays recorded.',
     boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
     overQuotaActionLbl: 'Over-quota client enforcement (IDE / App / CLI)',
     overQuotaActionHint: 'Applies only to bound family accounts (personal accounts pass through; manager is exempt from auto-lock). Continuing usage while locked raises a lock.bypassed alert.',
@@ -342,6 +342,10 @@ function applyI18n() {
   if (yb) yb.textContent = lang === 'zh' ? '昨日' : 'Yesterday';
   const ab = document.getElementById('calApplyBtn');
   if (ab) ab.textContent = lang === 'zh' ? '应用' : 'Apply';
+  const newQuotaEl = document.getElementById('newQuotaPct');
+  if (newQuotaEl) {
+    newQuotaEl.placeholder = lang === 'zh' ? '留空自动均分 · 0 = 仅网页端不分配' : 'Blank = auto-equal · 0 = web-only (no share)';
+  }
   const tpBtn = document.getElementById('togglePricingEditorBtn');
   if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
   const advSum = document.getElementById('advancedRulesSummary');

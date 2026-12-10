@@ -54,7 +54,7 @@ export async function recordPoolChanges(db, before, after) {
 export const deviceCoverageSql = `SELECT d.*, c.through_at FROM member_devices d LEFT JOIN device_sync_coverage c
   ON c.member_id=d.member_id AND c.device_id=d.device_id ORDER BY d.last_seen_at DESC`;
 
-export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, costOf, now }) {
+export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, costOf, now, quotasMap = null }) {
   const byMember = new Map(members.map((m) => [m.id, new Map()]));
   for (const d of devices) {
     const known = byMember.get(d.member_id);
@@ -102,8 +102,14 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
       if (b.bucket_hour_ms >= evidenceStart) matchingActivity = true;
     }
     let coveredMembers = 0;
+    let expectedMembers = 0;
     for (const [memberId, knownDevices] of byMember.entries()) {
       const cycleUsedIds = cycleDevicesByMember.get(memberId) || new Set();
+      // Members explicitly assigned 0% (e.g. web-only Google Family members) with no client devices
+      // or cycle usage should not block pool coverage reconciliation.
+      const isZeroQuota = quotasMap?.get(memberId)?.quotaPct === 0;
+      if (isZeroQuota && knownDevices.size === 0 && cycleUsedIds.size === 0) continue;
+      expectedMembers++;
       const relevant = [];
       for (const [devId, meta] of knownDevices.entries()) {
         // Ignore retired devices that had no sync or usage in the current cycle.
@@ -116,9 +122,10 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
       }
       if (relevant.length > 0 && relevant.every((at) => at >= observedAt)) coveredMembers++;
     }
-    const reason = pct >= 100 ? null : coveredMembers < members.length ? 'coverage' : !matchingActivity ? 'no-matching-usage' : null;
+    const coverageDenom = expectedMembers > 0 ? expectedMembers : members.length;
+    const reason = pct >= 100 ? null : coveredMembers < coverageDenom ? 'coverage' : !matchingActivity ? 'no-matching-usage' : null;
     out[pool] = { info: { pool, remainingPct: pct, previousPct, dropPct: previousPct == null ? null : Math.round((previousPct - pct) * 10) / 10,
-      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: members.length, usd: Math.round(usd * 10_000) / 10_000, tokens, steps,
+      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: coverageDenom, usd: Math.round(usd * 10_000) / 10_000, tokens, steps,
       status: reason ? 'pending' : 'ready', reason }, totals: { usd, tokens, steps }, usage };
   }
   return out;

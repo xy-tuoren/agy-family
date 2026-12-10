@@ -523,10 +523,15 @@ async function uploadUsage({
       return res;
     }
     const acctNote = m.accountStatus === 'verified' ? ' [✓ family account]' : '';
+    const isZeroQuota = m.quotaPct === 0;
     const quotaSummary = m.quotaStatus === 'pending' ? 'Personal share pending reconciliation' :
-      m.quotaMode === 'subscription'
-        ? `Estimated weekly limit used ${m.quotaUsedPct ?? 0}% (pool ${m.poolUsedPct ?? 0}% / quota ${m.quotaPct ?? 100}% · today ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
-        : `Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`;
+      isZeroQuota
+        ? (m.quotaMode === 'subscription'
+            ? `0% quota share (web-only) · consumed ${m.poolUsedPct ?? 0}% of pool (ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
+            : `0% quota share (web-only) · share ${m.sharePct ?? 0}% (ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`)
+        : m.quotaMode === 'subscription'
+          ? `Estimated weekly limit used ${m.quotaUsedPct ?? 0}% (pool ${m.poolUsedPct ?? 0}% / quota ${m.quotaPct ?? 100}% · today ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`
+          : `Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`;
     console.log(
       `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}"${acctNote} · ${quotaSummary}`,
     );
@@ -537,8 +542,9 @@ async function uploadUsage({
       );
     }
     if (m.quotaStatus === 'over') {
-      const msg =
-        m.quotaMode === 'subscription'
+      const msg = isZeroQuota
+        ? `⚠ Your quota share is set to 0% (web-only / no Antigravity pool share), but Antigravity usage (${m.quotaMode === 'subscription' ? `pool ${m.poolUsedPct ?? 0}%` : `share ${m.sharePct ?? 0}%`}) was detected.`
+        : m.quotaMode === 'subscription'
           ? `⚠ Weekly subscription limit (${m.quotaUsedPct ?? 0}% of your ${m.quotaPct ?? 100}% share) is over quota.`
           : `⚠ Usage share (${m.sharePct ?? 0}%) is above allocated family quota (${m.quotaPct ?? 100}%).`;
       console.warn(msg);
@@ -1653,7 +1659,7 @@ async function main() {
             name: selfName,
             role: 'manager',
             email: selfEmail,
-            quotaPct: selfQuota ? Number(selfQuota) : null,
+            quotaPct: selfQuota !== null && selfQuota !== undefined && selfQuota !== '' ? Number(selfQuota) : null,
           });
           createdManager = created.member || null;
           console.log(`\n✓ Created Family Manager "${created.member?.name || selfName}" — joining this device now...`);
@@ -1744,7 +1750,7 @@ async function main() {
       name: memberName,
       role,
       email,
-      quotaPct: quotaRaw ? Number(quotaRaw) : null,
+      quotaPct: quotaRaw !== null && quotaRaw !== undefined && quotaRaw !== '' ? Number(quotaRaw) : null,
       color,
     });
     if (asJson) {
@@ -1754,7 +1760,13 @@ async function main() {
     const m = res.member || {};
     console.log(`✓ Created ${m.role === 'manager' ? 'Family Manager' : 'member'} "${m.name || memberName}" on ${url}`);
     if (m.emailHint) console.log(`  Bound Google Email : ${m.emailHint} (SHA-256 account binding)`);
-    if (m.quotaPct != null) console.log(`  Quota Share        : ${m.quotaPct}%`);
+    if (m.quotaPct != null) {
+      console.log(
+        m.quotaPct === 0
+          ? '  Quota Share        : 0% (web-only / no Antigravity pool share)'
+          : `  Quota Share        : ${m.quotaPct}%`,
+      );
+    }
     console.log('\nOption 1 — Paste into Antigravity / AI chat (recommended for non-technical or Windows members):');
     console.log(`  帮我安装并加入 Antigravity 家庭组看板：先确认本机 Node.js >= 22.13，然后执行 ${res.joinCommand}，完成后跑一次 agy-family status 确认同步正常。`);
     console.log('\nOption 2 — Run directly in terminal (Windows / macOS / Linux):');

@@ -164,33 +164,41 @@ async function loadAdmin() {
     seatsHint.textContent = adminMembersCache.length + ' / ' + maxMembers + (lang === 'zh' ? ' 席位' : ' seats');
   }
   const activeAdminMembers = adminMembersCache.filter((m) => m.active);
-  const pinnedMembers = activeAdminMembers.filter((m) => m.quota_pct != null && Number(m.quota_pct) > 0);
-  const autoMembers = activeAdminMembers.filter((m) => m.quota_pct == null || Number(m.quota_pct) <= 0);
+  const pinnedMembers = activeAdminMembers.filter((m) => m.quota_pct != null && Number(m.quota_pct) >= 0);
+  const zeroMembers = pinnedMembers.filter((m) => Number(m.quota_pct) === 0);
+  const autoMembers = activeAdminMembers.filter((m) => m.quota_pct == null || Number(m.quota_pct) < 0);
   const pinnedSum = Math.round(pinnedMembers.reduce((s, m) => s + (Number(m.quota_pct) || 0), 0) * 10) / 10;
   const remPct = Math.round(Math.max(0, 100 - pinnedSum) * 10) / 10;
+  const zeroNote = zeroMembers.length > 0
+    ? (lang === 'zh' ? ' · ' + zeroMembers.length + ' 人不分配 (0%)' : ' · ' + zeroMembers.length + ' web-only (0%)')
+    : '';
   const allocHint = document.getElementById('quotaAllocHint');
   if (allocHint) {
     allocHint.style.color = pinnedSum > 100 ? 'var(--warn)' : 'var(--muted)';
     if (!activeAdminMembers.length) {
       allocHint.textContent = '';
-    } else if (pinnedSum <= 0) {
+    } else if (pinnedMembers.length === 0) {
       const eq = Math.round((100 / activeAdminMembers.length) * 10) / 10;
       allocHint.textContent = lang === 'zh'
         ? '总额 100% · 自动均分 (' + eq + '%/人)'
         : '100% total · auto-equal (' + eq + '% each)';
     } else if (pinnedSum > 100) {
       allocHint.textContent = lang === 'zh'
-        ? '已指定 ' + pinnedSum + '%（超 100%，自动按比例归一化至 100%）'
-        : pinnedSum + '% pinned (>100%, auto-normalized to 100%)';
+        ? '已指定 ' + pinnedSum + '%（超 100%，自动按比例归一化至 100%）' + zeroNote
+        : pinnedSum + '% pinned (>100%, auto-normalized to 100%)' + zeroNote;
     } else if (autoMembers.length > 0) {
       const autoEach = Math.round((remPct / autoMembers.length) * 10) / 10;
-      allocHint.textContent = lang === 'zh'
-        ? '已指定 ' + pinnedSum + '%，其余 ' + autoMembers.length + ' 人自动继承剩余 ' + remPct + '% (' + autoEach + '%/人)'
-        : pinnedSum + '% pinned; ' + autoMembers.length + ' unassigned auto-inherit ' + remPct + '% (' + autoEach + '% each)';
+      allocHint.textContent = pinnedSum === 0
+        ? (lang === 'zh'
+            ? '其余 ' + autoMembers.length + ' 人自动均分 100% (' + autoEach + '%/人)' + zeroNote
+            : autoMembers.length + ' auto-split 100% (' + autoEach + '% each)' + zeroNote)
+        : (lang === 'zh'
+            ? '已指定 ' + pinnedSum + '%，其余 ' + autoMembers.length + ' 人自动继承剩余 ' + remPct + '% (' + autoEach + '%/人)' + zeroNote
+            : pinnedSum + '% pinned; ' + autoMembers.length + ' unassigned auto-inherit ' + remPct + '% (' + autoEach + '% each)' + zeroNote);
     } else {
-      allocHint.textContent = lang === 'zh'
+      allocHint.textContent = (lang === 'zh'
         ? '已手动分配 ' + pinnedSum + '% / 100%'
-        : pinnedSum + '% / 100% pinned';
+        : pinnedSum + '% / 100% pinned') + zeroNote;
     }
   }
   const createBtn = document.getElementById('createMemberBtn');
@@ -212,10 +220,11 @@ async function loadAdmin() {
       const paused = !m.active;
       const isMgr = m.role === 'manager';
       const effPct = m.effective_quota_pct ?? (m.quota_pct ?? 0);
+      const isZeroMember = Number(effPct) === 0 && !m.is_auto_quota;
       const qHint = m.active
         ? (lang === 'zh'
-            ? '份额 ' + effPct + '%' + (m.is_auto_quota ? ' (均分)' : ' (指定)')
-            : 'Quota ' + effPct + '%' + (m.is_auto_quota ? ' (eq)' : ' (pin)'))
+            ? '份额 ' + effPct + '%' + (isZeroMember ? ' (不分配)' : (m.is_auto_quota ? ' (均分)' : ' (指定)'))
+            : 'Quota ' + effPct + '%' + (isZeroMember ? ' (none)' : (m.is_auto_quota ? ' (eq)' : ' (pin)')))
         : '';
       const adminEmail = m.email_address || m.email_hint || '';
       const emailInfo = adminEmail ? ' · ' + adminEmail : '';
@@ -304,7 +313,7 @@ async function loadAdmin() {
             '<div class="field"><label>' + esc(t('roleLbl')) + '</label><select data-f="role"><option value="member"' + (!isMgr ? ' selected' : '') + '>' + esc(t('roleMember')) + '</option><option value="manager"' + (isMgr ? ' selected' : '') + '>' + esc(t('roleManager')) + '</option></select></div>' +
           '</div>' +
           '<div class="row-2">' +
-            '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空 = 自动均分剩余份额' : 'Blank = auto-equal split') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空自动均分 · 0 = 仅网页端不分配' : 'Blank = auto-equal · 0 = web-only (no share)') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
             '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:34px;padding:3px" /></div>' +
           '</div>' +
           '<div class="row-2">' +

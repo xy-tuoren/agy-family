@@ -129,10 +129,12 @@ export function renderTicketErrorHtml(title, detail) {
 }
 
 export function parseQuotaPctInput(val) {
-  if (val === null || val === undefined || val === '') return null;
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.min(100, Math.round(n * 10) / 10);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n === 0) return 0;
+  return Math.max(0.1, Math.min(100, Math.round(n * 10) / 10));
 }
 
 export function maskEmailHintServer(cleanEmail) {

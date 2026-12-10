@@ -752,11 +752,13 @@ export async function handlePreInvocation(
     const link = boardLinkFromConfig(cfg);
     if (isQuotaOver) {
       const detail =
-        member.quotaMode === 'subscription'
-          ? `本轮周额度已用个人限额 ${numSafe(member.quotaUsedPct)}%（占总池 ${numSafe(member.poolUsedPct)}% / 分配份额 ${numSafe(member.quotaPct)}%）`
-          : member.quotaMode === 'pool'
-            ? `个人池份额已用 ${numSafe(member.quotaUsedPct)}%（分配份额 ${numSafe(member.quotaPct)}%）`
-            : `今日组内占比 ${numSafe(member.sharePct)}%（分配份额 ${numSafe(member.quotaPct)}%）`;
+        member.quotaPct === 0
+          ? `你当前分配份额为 0%（未分配 Antigravity 额度），但已消耗 ${member.quotaMode === 'subscription' ? `周池 ${numSafe(member.poolUsedPct)}%` : `占比 ${numSafe(member.sharePct)}%`}`
+          : member.quotaMode === 'subscription'
+            ? `本轮周额度已用个人限额 ${numSafe(member.quotaUsedPct)}%（占总池 ${numSafe(member.poolUsedPct)}% / 分配份额 ${numSafe(member.quotaPct)}%）`
+            : member.quotaMode === 'pool'
+              ? `个人池份额已用 ${numSafe(member.quotaUsedPct)}%（分配份额 ${numSafe(member.quotaPct)}%）`
+              : `今日组内占比 ${numSafe(member.sharePct)}%（分配份额 ${numSafe(member.quotaPct)}%）`;
       return buildGentleReminderResponse(
         `agy-family 提醒：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 /family 查看详情${link ? ` · ${link}` : ''}。`,
       );
@@ -981,9 +983,13 @@ export async function handlePreInvocation(
       }
       const acctSuffix = m.accountStatus === 'verified' ? ' · ✓ 家庭组号' : '';
       const quotaDetail = m.quotaStatus === 'pending' ? '个人份额待核对' :
-        m.quotaMode === 'subscription'
-          ? `本轮周限额估算已用 ${numSafe(m.quotaUsedPct)}%（占总池 ${numSafe(m.poolUsedPct)}% / 分配份额 ${numSafe(m.quotaPct ?? 100)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
-          : `今日占比 ${numSafe(m.sharePct)}%（分配份额 ${numSafe(m.quotaPct ?? 100)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`;
+        m.quotaPct === 0
+          ? (m.quotaMode === 'subscription'
+              ? `分配份额 0%（未分配 · 本轮已耗周池 ${numSafe(m.poolUsedPct)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
+              : `分配份额 0%（未分配 · 今日占比 ${numSafe(m.sharePct)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`)
+          : m.quotaMode === 'subscription'
+            ? `本轮周限额估算已用 ${numSafe(m.quotaUsedPct)}%（占总池 ${numSafe(m.poolUsedPct)}% / 分配份额 ${numSafe(m.quotaPct ?? 100)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
+            : `今日占比 ${numSafe(m.sharePct)}%（分配份额 ${numSafe(m.quotaPct ?? 100)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`;
       const lockSuffix = isEffectiveLockActive(m.lock, now)
         ? `\n\n🔒 客户端锁定生效中：${m.lock.source === 'manual' ? '管理员已手动锁定' : '已触发超额自动锁定'}${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}。`
         : '';
