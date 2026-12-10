@@ -40,9 +40,10 @@
 
 ## Pain Points Solved
 
-- **Pool drained with no visibility → Clear per-member share &amp; caps**: Tracks both Antigravity Desktop IDE and `agy` CLI against the shared 5h / weekly pool, highlighting each member's share, agreed quota, over-quota multiplier, and optional Webhook alerts (Feishu / DingTalk / WeCom / Telegram / Discord).
+- **Pool drained with no visibility → Dual-pool Gemini / Claude tracking**: Tracks **Antigravity 2.0 Desktop App, IDE, `agy` CLI**, plus **Orca / T3 Code / standalone ACP** against the shared 5h / weekly pools with independent Gemini and Claude progress bars (distinguishing `Full` at 100% from `Over`), supports **`0%` web-only members** who don't use Antigravity, and sends optional Webhook alerts (Feishu / DingTalk / WeCom / Telegram / Discord).
+- **Alerts alone can't stop runaway spend → Zero-token client interception &amp; per-pool enforcement**: Configurable 3-tier policy in Admin Console (default notify-only / manual lock / **`auto-lock`**). When enabled, confirmed over-quota requests are blocked locally via `PreInvocation` hook (**0 tokens**) with a clear countdown notice; in dual-pool mode, exceeding only Claude pauses Claude while still allowing explicit Gemini models, and switching to a personal Google account always passes through.
 - **Privacy worries → Numeric stats only, auditable anytime**: Extracts only hour buckets, models, tokens, and reference USD strictly read-only. **Prompts, replies, code, file paths, and Google credentials never leave your device.** Verify exact payloads anytime with `agy-family audit`.
-- **Account switching &amp; tamper risks → Auto-skip &amp; anti-tamper reconciliation**: Pauses reporting automatically when switched to a non-family Gmail; protects totals with server-side high-water locks, delete-tamper detection, multi-drop anomaly attribution, and a minimum client version gate.
+- **Account switching, tampering &amp; lock bypass → Auto-skip &amp; anti-tamper reconciliation**: Pauses reporting automatically when switched to a non-family Gmail; protects totals with server-side high-water locks, delete-tamper detection, multi-drop anomaly attribution, hook-bypass alerts (`lock.bypassed`), and per-device version reminders / `426` version gating.
 - **No server budget needed → Zero-cost self-hosting**: Single zero-dependency package running comfortably on **Cloudflare Workers + D1 Free Tier** or self-hosted via **Docker / Node.js SQLite**.
 
 ---
@@ -85,7 +86,7 @@ Follow the interactive wizard to pick your local family manager email — it han
 agy-family invite "Alice" --email "alice@gmail.com" --quota 20
 ```
 
-Outputs both an **AI-chat prompt** members can paste directly into Antigravity and a terminal one-liner.
+Outputs both an **AI-chat prompt** members can paste directly into Antigravity and a terminal one-liner (pass `--quota 0` for web-only Google Family members who don't use Antigravity).
 
 ### 3. Family Member: Join Once, Sync Automatically
 
@@ -94,7 +95,7 @@ npm i -g agy-family
 agy-family join "agyfam://join?d=..."
 ```
 
-Usage syncs automatically after each turn, and you can use zero-token `/family` slash commands inside Antigravity IDE / `agy` CLI:
+Usage syncs automatically after each turn, and you can use zero-token `/family` slash commands inside **Antigravity 2.0 Desktop App / IDE / `agy` CLI**:
 
 - `/family` (`7d` / `cycle` / `30d`) — view family leaderboard &amp; personal quota progress
 - `/family open` — passwordless browser dashboard login
@@ -168,7 +169,8 @@ agy-family update --server              # Upgrade both local CLI & cloud board
 
 - **Zero-Privacy Upload**: Reads local `conversations/*.db` (including live `.db-wal` frames and compacted turns) strictly read-only, extracting only hour buckets, models, tokens, and reference USD. Google credentials stay on-device solely to query official quota endpoints.
 - **Auto-Skip Non-Family Accounts**: Compares member emails via SHA-256 hash only; skips reporting automatically when switched to another account.
-- **Multi-Layer Anti-Tamper**: Server-side `MAX()` monotonic high-water locks prevent undercounting; anonymous per-conversation session odometer (`session.wipe`), 14-day multi-drop time-slice correlation, **solo-window drop-rate peer calibration** (`rate.underreport` to surface proportional under-reporting), collaborative quota outlier rejection (`quota.outlier`), anonymized device fingerprint `#xxxx`, and admin-configurable minimum client version gate (`426 Upgrade Required`).
+- **Zero-Token Over-Quota Interception &amp; Per-Pool Lock**: When `auto-lock` or manual lock is active, the local `PreInvocation` hook blocks requests before the model runs (0 tokens) with a clear recovery countdown (manager exempt by default; personal non-family accounts and `/family` always pass through). In dual-pool subscription mode, exceeding only one pool (e.g. Claude) blocks that pool while allowing explicit models from the healthy pool (e.g. Gemini). Disabling the local hook to keep consuming raises a high-severity `lock.bypassed` audit event &amp; Webhook alert after a 3-minute grace window.
+- **Multi-Layer Anti-Tamper**: Server-side `MAX()` monotonic high-water locks prevent undercounting; anonymous per-conversation session odometer (`session.wipe`), 14-day multi-drop time-slice correlation, **solo-window drop-rate peer calibration** (`rate.underreport` to surface proportional under-reporting), collaborative quota outlier rejection (`quota.outlier`), anonymized device fingerprint `#xxxx`, and per-device update reminders with an admin-configurable minimum client version gate (`426 Upgrade Required`).
 - **Free-Tier Friendly**: Delta-bucket sync + batched D1 writes cut D1 writes by 98%+, keeping a full 6-member group well inside Cloudflare's free tier.
 
 </details>
