@@ -2,6 +2,21 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.57] - 2026-12-10
+
+### Added
+- **Dual-pool Gemini / Claude quota UI & exact-100% boundary (#11)** (`packages/server-core/src/stats/quota-reconcile.mjs`, `packages/server-core/src/routes/admin.mjs`, `packages/server-core/src/ui/script-board.mjs`, `packages/server-core/src/ui/styles-base.mjs`):
+  - Split subscription-mode member progress bars, member status tags, top KPI quota pills, and member detail drawers into independent Gemini and Claude pools.
+  - Tightened `over` threshold from `>= 100%` to `> 100%` across subscription and pool modes so consuming exactly `100%` of one's allocated share displays as `已满额 / Full` (`warn`) rather than over-quota; updated the default member color palette and single-reporter share ribbon labels to reduce visual confusion.
+- **0% quota share for web-only Google Family members (#13)** (`packages/server-core/src/http-utils.mjs`, `packages/server-core/src/stats/quota-reconcile.mjs`, `packages/server-core/src/usage-coverage.mjs`, `packages/server-core/src/stats/board.mjs`, `packages/server-core/src/quota-alerts.mjs`, `packages/cli/bin/agy-family.mjs`, `packages/cli/src/hook.mjs`, `packages/server-core/src/ui/`):
+  - Supported pinning members who only use Gemini Web / Google One to `0%` Antigravity quota share: excluded from automatic remainder splitting, weekly coverage blocking, and never-synced offline alerts, while immediately flagging `over` (with finite `quotaUsedPct`, webhook alerts, and full lock under `auto-lock`) if Antigravity usage occurs.
+- **Per-pool model-aware auto-lock** (`packages/server-core/src/stats/caps-lock.mjs`, `packages/server-core/src/stats/board.mjs`, `packages/server-core/src/routes/sync.mjs`, `packages/server-core/src/quota-alerts.mjs`, `packages/cli/src/hook.mjs`, `packages/server-core/src/ui/script-board.mjs`):
+  - Under `overQuotaAction: "auto-lock"` in dual-pool subscription mode, exceeding only one pool (e.g. the smaller Claude pool) scopes the lock via `lockedPools` so clients block that pool (and `auto`) with a clear switch-model prompt while allowing explicit models from the remaining healthy pool (e.g. Gemini) without triggering false `lock.bypassed` alerts. Manual locks, USD cap locks, dual-pool breaches, and `0%` member misuse remain full-locked.
+
+### Fixed
+- **Mobile admin settings modal scroll & background scroll lock (#12)** (`packages/server-core/src/ui/styles-modals.mjs`, `packages/server-core/src/ui/script-controls.mjs`):
+  - Added `min-height: 0`, `overscroll-behavior: contain`, `touch-action`, `dvh` fallbacks, and synchronized `html/body.modal-open` scroll locking so the mobile Family Admin modal scrolls smoothly without scroll-chaining the underlying page.
+
 ## [0.6.56] - 2026-12-09
 
 ### Fixed
