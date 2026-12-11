@@ -637,7 +637,7 @@ async function loadMemberDetail(memberId, opts) {
               : (lang === 'zh' ? '用量同步进度未知' : 'Usage coverage unknown')) + '</div>' +
           '</div>';
         }).join('') + '</div>'
-      : d.versionReports?.length ? '' : '<div class="detail-foot-meta">' + esc(lang === 'zh' ? '暂无已上报设备' : 'No devices reported') + '</div>';
+      : d.versionReports?.length ? '' : '<div class="detail-empty-slot">' + esc(lang === 'zh' ? '暂无已上报设备' : 'No devices reported') + '</div>';
 
     const srcHeadParts = sourceParts(d.sources);
     const card2Meta = srcHeadParts.length
@@ -659,7 +659,7 @@ async function loadMemberDetail(memberId, opts) {
             '<div class="detail-model-track"><div class="detail-model-fill" style="width:' + w + '%;background:' + c + '"></div></div>' +
           '</div>';
         }).join('') + '</div>'
-      : '<div style="font-size:11px;color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无模型用量' : 'No model usage in this window') + '</div>';
+      : '<div class="detail-empty-slot">' + esc(lang === 'zh' ? '当前窗口暂无模型用量' : 'No model usage in this window') + '</div>';
     const card3MetaParts = [];
     if (modList.length) card3MetaParts.push(modList.length + (lang === 'zh' ? ' 模型' : ' models'));
     card3MetaParts.push(Math.max(d.deviceCount || 0, d.versionReports?.length || 0) + (lang === 'zh' ? ' 台设备' : ' dev'));
@@ -668,13 +668,15 @@ async function loadMemberDetail(memberId, opts) {
     const auditEv = (d.recentIntegrityEvents || [])[0] || null;
     const shieldSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.8L13.2 4V7.8C13.2 11 10.9 13.4 8 14.3C5.1 13.4 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.4V8.5M8 10.8H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     const auditDesc = auditEv ? describeIntegrityEvent(auditEv) : null;
-    const card3Bottom = auditEv && auditDesc
+    const card3Audit = auditEv && auditDesc
       ? '<div class="detail-audit-box' + (auditEv.severity === 'high' ? '' : ' is-warn') + '">' +
           '<div class="detail-audit-head"><span>' + shieldSvg + esc(auditDesc.title) + '</span><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span></div>' +
           '<div class="detail-audit-body">' + esc(auditDesc.summary) + '</div>' +
           (auditDesc.explain ? '<div class="detail-audit-explain">' + esc(auditDesc.explain) + '</div>' : '') +
         '</div>'
-      : '<div class="detail-foot-meta mono"><span>' + esc(lang === 'zh' ? '本窗口累计' : 'Window total') + '</span><span>' + (d.periodSteps || 0) + (lang === 'zh' ? ' 轮 · ' : ' steps · ') + fmtTok(d.periodTokens || 0) + '</span></div>';
+      : '';
+    const card3Foot = '<div class="detail-foot-meta mono"><span>' + esc(lang === 'zh' ? '本窗口累计' : 'Window total') + '</span><span>' + (d.periodSteps || 0) + (lang === 'zh' ? ' 轮 · ' : ' steps · ') + fmtTok(d.periodTokens || 0) + '</span></div>';
+    const card3Bottom = card3Audit + card3Foot;
 
     const detailWinHtml = isSubMode && q.subscription
       ? subPoolItem(lang === 'zh' ? 'Gemini 周限额' : 'Gemini weekly', q.subscription.gemini) +
