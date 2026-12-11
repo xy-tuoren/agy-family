@@ -577,6 +577,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
     // visible risk event / webhook when the rollback is corroborated by DB deletion or represents
     // a material loss (so normal IDE compaction/retry drift never spams false-positive alerts).
     const integrityBlockedCount = rollbackFindings.length;
+    let isMaterialRollback = false;
     let rollbackAlertSummary = '';
     if (rollbackFindings.length > 0) {
       const scored = rollbackFindings.map((f) => {
@@ -588,7 +589,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       scored.sort((a, b) => b.usdDrop - a.usdDrop || b.stepDrop - a.stepDrop);
       const sample = scored[0];
       const totalUsdDrop = scored.reduce((acc, f) => acc + f.usdDrop, 0);
-      const isMaterialRollback =
+      isMaterialRollback =
         hasOdometerDbDrop ||
         (sample.usdDrop >= 3.0 && sample.dropRatio >= 0.5) ||
         (scored.length >= 2 && totalUsdDrop >= 5.0);
@@ -767,7 +768,17 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       ],
     });
 
-    const usageThroughAt = unverifiedHostedTotals ? null : acceptedCoverage(body, { accountStatus, count: normalizedBuckets.length, blocked: integrityBlockedCount, now });
+    // High-water MAX() values are always preserved in `usage_buckets`. Only withhold coverage
+    // (`usageThroughAt`) on a live material rollback touching the current hour, so deleting an
+    // old conversation or mild IDE compaction drift never freezes device coverage for 31 days.
+    const currentHourMs = Math.floor(now / 3_600_000) * 3_600_000;
+    const allRollbacksPastHour = rollbackFindings.length > 0 && rollbackFindings.every((f) => f.hourMs < currentHourMs);
+    const blockingRollbackCount =
+      rollbackFindings.length > 0 && isMaterialRollback && !allRollbacksPastHour ? rollbackFindings.length : 0;
+
+    const usageThroughAt = unverifiedHostedTotals
+      ? null
+      : acceptedCoverage(body, { accountStatus, count: normalizedBuckets.length, blocked: blockingRollbackCount, now });
     if (usageThroughAt !== null) {
       writeStmts.push({
         sql: `INSERT INTO device_sync_coverage (member_id, device_id, through_at) VALUES (?, ?, ?)
@@ -1116,6 +1127,23 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           AND excluded.success_at >= COALESCE(success_at,0)`,
         [member.id, deviceId, version, now, observation.block_revision ?? 0]);
     }
+    // Legacy v0.6.43–v0.7.2 clients refused to confirm `integrityBlocked` buckets in `pending-buckets.json`,
+    // trapping them in a permanent 15-minute backoff loop after deleting even a single chat. Once MAX()
+    // has safely preserved high-water totals and coverage is accepted (outside 426 recovery), report
+    // `integrityBlocked: 0` to those legacy clients so they drain their stuck queue immediately.
+    const isVersionRecovering = Boolean(
+      observation?.blocked_at && (!observation.success_at || observation.blocked_at > observation.success_at),
+    );
+    const isLegacyRollbackLoopClient = Boolean(
+      integrityBlockedCount > 0 &&
+        blockingRollbackCount === 0 &&
+        usageThroughAt !== null &&
+        !isVersionRecovering &&
+        version &&
+        compareSemverStr(version, '0.6.43') >= 0 &&
+        compareSemverStr(version, '0.7.3') < 0,
+    );
+    const reportedIntegrityBlocked = isLegacyRollbackLoopClient ? 0 : integrityBlockedCount;
     return jsonRes({
       ok: true,
       acceptedBuckets: accepted,
@@ -1123,8 +1151,9 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       pausedByAccountMismatch: accountStatus === 'mismatch',
       masterQuotaUpdated,
       masterSubscriptionQuota: todayBoard.masterSubscriptionQuota,
-      integrityBlocked: integrityBlockedCount,
-      ...(integrityBlockedCount ? { integrityBlockedBucketIndexes: rollbackFindings.map((r) => r.index) } : {}),
+      integrityBlocked: reportedIntegrityBlocked,
+      ...(reportedIntegrityBlocked ? { integrityBlockedBucketIndexes: rollbackFindings.map((r) => r.index) } : {}),
+      ...(isLegacyRollbackLoopClient ? { highWaterPreserved: integrityBlockedCount } : {}),
       usageThroughAt,
       syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
       syncedAt: now,

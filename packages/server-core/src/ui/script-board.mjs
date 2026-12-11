@@ -1228,6 +1228,9 @@ function renderMemberRows(d) {
     const newBox = document.getElementById('detail-cell-' + expandedMemberId);
     if (newBox) newBox.innerHTML = prevExpandedHtml;
   }
+  if (typeof hideQuotaTip === 'function' && typeof activeQtipAnchor !== 'undefined' && activeQtipAnchor && !activeQtipAnchor.isConnected) {
+    hideQuotaTip();
+  }
 }
 
 function buildQuotaTipHtml(memberId) {

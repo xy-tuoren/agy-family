@@ -379,10 +379,10 @@ export async function pushSyncPayload({ url, token, payload, fetchFn = globalThi
         const accepted = new Set(confirmed);
         expired = batch.filter(b => !accepted.has(b) && Number.isSafeInteger(b?.hourMs) && b.hourMs < cutoff);
       }
-      if (usageThroughAt && result.integrityBlocked) {
-        const blocked = Array.isArray(integrityBlockedBucketIndexes) ? new Set(integrityBlockedBucketIndexes.map((i) => batch[i])) : null;
-        confirmed = blocked ? confirmed.filter((b) => !blocked.has(b)) : [];
-      }
+      // Note: When `result.integrityBlocked > 0` on an accepted batch, the server has already preserved its
+      // higher MAX() total in storage. Keep confirming the bucket's current local fingerprint so a deleted or
+      // compacted historical conversation never loops forever in `pending-buckets.json`; if local usage in that
+      // hour later grows, `diffSyncBuckets` detects the new fingerprint and uploads it automatically.
       assertCurrent?.();
       await onBatchAccepted(confirmed, expired);
     }

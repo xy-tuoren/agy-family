@@ -256,3 +256,155 @@ test('non-family mismatch syncs and retired devices do not stall family coverage
   const bobDiag = ov.auditDiagnostics.members.find((m) => m.id === bob.member.id);
   assert.equal(bobDiag.status, 'mismatch');
 });
+
+test('single-chat deletion / past-hour rollback preserves MAX without freezing usageThroughAt or trapping clients in 15m backoff', async (t) => {
+  const home = profile(t);
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+  let clock = Date.UTC(2026, 11, 11, 10, 30);
+  const pastHour = Math.floor((clock - 2 * hour) / hour) * hour;
+  const curHour = Math.floor(clock / hour) * hour;
+  const app = createApp({ db, nowFn: () => clock, adminKey: 'test', fetchFn: async () => Response.json({ code: 0 }) });
+  const fetchBoard = (url, init) => app(new Request(url, init));
+  const admin = async (path, method, body) => (await fetchBoard(origin + '/api/admin/' + path, { method,
+    headers: { 'X-Admin-Key': 'test', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+
+  const lkj = await admin('members', 'POST', { name: 'lkj', quotaPct: 50 });
+  const cfg = { url: origin, token: lkj.token, memberId: lkj.member.id, deviceId: 'win_2b73' };
+  const configDir = clientConfigDir(home);
+  writeFileSync(join(configDir, 'client.json'), JSON.stringify(cfg));
+
+  // 1. Seed initial clean sync with a past-hour bucket (20 steps, 1M input tokens)
+  const seed = await pushSyncPayload({
+    url: origin, token: lkj.token, fetchFn: fetchBoard,
+    payload: {
+      deviceId: cfg.deviceId,
+      client: { kind: 'cli', version: '0.7.3' },
+      ...scanFields(clock),
+      odometer: { dbFiles: 10, allTimeSteps: 100, allTimeTokens: 5_000_000 },
+      buckets: [
+        { hourMs: pastHour, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, steps: 20 },
+      ],
+    },
+  });
+  assert.equal(seed.usageThroughAt, clock);
+
+  // 2. Mild single-chat deletion in pastHour on v0.7.3 client: MAX() preserved, usageThroughAt advances, pending drains in 1 sync
+  clock += 60_000;
+  const reducedBucket = {
+    hourMs: pastHour, source: 'desktop', model: 'Gemini 4 Hydrogen',
+    inputTokens: 800_000, outputTokens: 80_000, cacheReadTokens: 0, steps: 15,
+  };
+  const nextSynced = { [`${pastHour}|desktop|Gemini 4 Hydrogen`]: '800000:80000:0:0:15:1.8' };
+  const v073Push = await pushClientSync({
+    home, cfg, fetchFn: fetchBoard, nextSyncedHashes: nextSynced,
+    payload: {
+      deviceId: cfg.deviceId,
+      client: { kind: 'cli', version: '0.7.3' },
+      ...scanFields(clock),
+      odometer: { dbFiles: 9, allTimeSteps: 95, allTimeTokens: 4_800_000 },
+      buckets: [reducedBucket],
+    },
+  });
+  assert.equal(v073Push.integrityBlocked, 1);
+  assert.equal(v073Push.usageThroughAt, clock, 'past-hour rollback with preserved MAX must not freeze usageThroughAt');
+  assert.equal(v073Push.usageSyncComplete, true, 'v0.7.3 client must finish cleanly without retrying the shrunken bucket');
+  assert.equal(readJsonSafe(join(configDir, 'pending-buckets.json')), null, 'pending-buckets.json must be empty after ACK');
+  const savedRow = await db.get('SELECT steps, input_tokens FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms = ?', [lkj.member.id, pastHour]);
+  assert.equal(savedRow.steps, 20, 'server MAX() high-water mark must stay intact');
+  assert.equal(savedRow.input_tokens, 1_000_000);
+
+  // 3. Legacy v0.6.58 client stuck resending the same past-hour shrunken bucket is automatically unstuck on server
+  clock += 60_000;
+  const legacyRes = await pushSyncPayload({
+    url: origin, token: lkj.token, fetchFn: fetchBoard,
+    payload: {
+      deviceId: cfg.deviceId,
+      client: { kind: 'cli', version: '0.6.58' },
+      ...scanFields(clock),
+      odometer: { dbFiles: 9, allTimeSteps: 95, allTimeTokens: 4_800_000 },
+      buckets: [reducedBucket],
+    },
+  });
+  assert.equal(legacyRes.usageThroughAt, clock);
+  assert.equal(legacyRes.integrityBlocked, 0, 'legacy v0.6.43-v0.7.2 clients receive integrityBlocked: 0 so pending-buckets drains');
+  assert.equal(legacyRes.highWaterPreserved, 1);
+
+  // 4. Severe current-hour material wipe still logs bucket.rollback, withholds usageThroughAt on that request,
+  //    AND v0.7.3 confirms local hash so the next clean heartbeat restores coverage instead of looping 31 days.
+  clock += 60_000;
+  await pushSyncPayload({
+    url: origin, token: lkj.token, fetchFn: fetchBoard,
+    payload: {
+      deviceId: cfg.deviceId,
+      client: { kind: 'cli', version: '0.7.3' },
+      ...scanFields(clock),
+      odometer: { dbFiles: 10, allTimeSteps: 140, allTimeTokens: 10_000_000 },
+      buckets: [
+        { hourMs: curHour, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 3_000_000, outputTokens: 200_000, cacheReadTokens: 0, steps: 40 },
+      ],
+    },
+  });
+  clock += 60_000;
+  const wipePush = await pushClientSync({
+    home, cfg, fetchFn: fetchBoard,
+    nextSyncedHashes: { ...nextSynced, [`${curHour}|desktop|Gemini 4 Hydrogen`]: '100000:10000:0:0:2:0.225' },
+    payload: {
+      deviceId: cfg.deviceId,
+      client: { kind: 'cli', version: '0.7.3' },
+      ...scanFields(clock),
+      odometer: { dbFiles: 2, allTimeSteps: 20, allTimeTokens: 500_000 },
+      buckets: [
+        { hourMs: curHour, source: 'desktop', model: 'Gemini 4 Hydrogen', inputTokens: 100_000, outputTokens: 10_000, cacheReadTokens: 0, steps: 2 },
+      ],
+    },
+  });
+  assert.equal(wipePush.integrityBlocked, 1);
+  assert.equal(wipePush.usageThroughAt, null, 'live current-hour material wipe still withholds coverage on that request');
+  assert.equal(readJsonSafe(join(configDir, 'pending-buckets.json')), null, 'bucket fingerprint is still confirmed so next heartbeat succeeds');
+  const ov = await admin('overview', 'GET');
+  assert.ok(ov.integrityEvents.some((e) => e.kind === 'bucket.rollback'));
+
+  // 5. New Stop turn resets pending-sync retry_at so active turns are never trapped behind a 15-minute backoff
+  const backoffHome = profile(t);
+  const backoffCfg = { url: origin, token: lkj.token, memberId: lkj.member.id, deviceId: 'win_backoff' };
+  writeFileSync(join(clientConfigDir(backoffHome), 'client.json'), JSON.stringify(backoffCfg));
+  const workers = [];
+  const hookOpts = {
+    home: backoffHome,
+    cliPath: '/bin/fixture',
+    spawnFn(_exe, args) {
+      workers.push(args[2]);
+      return { pid: process.pid, unref() {} };
+    },
+  };
+  installAntigravityIntegration(hookOpts);
+  let tClock = 1_000_000;
+  let calls = 0;
+  let online = false;
+  handleStop(hookOpts);
+  await drainPendingSync({
+    home: backoffHome,
+    worker: workers[0],
+    getConfig: () => backoffCfg,
+    now: () => tClock,
+    wait: async (ms) => {
+      tClock += ms;
+      // After 3 failures (long backoff scheduled), user finishes a brand-new turn while back online!
+      if (calls === 3 && !online) {
+        online = true;
+        handleStop(hookOpts);
+      }
+      if (tClock > 3_000_000) throw new Error('backoff did not wake on new Stop turn');
+    },
+    sync: async () => {
+      calls++;
+      if (!online) throw new Error('temporary network drop');
+      return { usageSyncComplete: true };
+    },
+  });
+  assert.equal(calls, 4);
+  // Without resetting retry_at on Stop, the 4th attempt would have waited 180s * 2^2 = 720s (12m);
+  // with retry_at reset on Stop, it wakes on the next 180s interval slot instead of 720s!
+  assert.ok(tClock - 1_000_000 < 900_000, `expected fast wakeup after new Stop turn, elapsed=${tClock - 1_000_000}ms`);
+});

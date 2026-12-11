@@ -245,7 +245,7 @@ export async function pushClientSync({ cfg, payload, nextSyncedHashes, attribute
     ...result,
     expiredBucketCount: expired.size,
     lowerBoundBucketCount: Object.values(bases).filter(b => !b.rows).length,
-    usageSyncComplete: Boolean(outgoing.usageThroughAt && !pending.size && !result.integrityBlocked &&
+    usageSyncComplete: Boolean(outgoing.usageThroughAt && !pending.size &&
       result.acceptedBuckets === outgoing.buckets.length &&
       (result.usageThroughAt === undefined || result.usageThroughAt !== null)),
   };

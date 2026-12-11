@@ -391,7 +391,7 @@ async function readEmailFromIdeStateDb(dbPath, sqlJsModule = null) {
   if (!dbPath || !existsSync(dbPath)) return '';
   try {
     const { DatabaseSync } = await loadSqliteAsync();
-    const db = new DatabaseSync(dbPath, { readOnly: true });
+    const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1500 });
     try {
       const row = db.prepare("SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus'").get();
       if (row?.value) {

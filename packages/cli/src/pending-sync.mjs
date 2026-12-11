@@ -56,7 +56,7 @@ export function wakePendingSync({ home, cfg, cliPath, executable = process.execP
     queue(home, true, (db, row) => {
       if (row && row.scope !== scope) db.exec('DELETE FROM pending');
       db.prepare(`INSERT INTO pending (id, scope, revision) VALUES (1, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision`).run(scope, randomUUID());
+        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, retry_at=0`).run(scope, randomUUID());
     });
   }
   queue(home, false, (db, row) => {
@@ -88,12 +88,13 @@ export async function drainPendingSync({ home = homedir(), worker, getConfig, sy
       return;
     }
     let delay = row.retry_at - now();
+    const waitingBackoff = delay > 0;
     if (delay <= 0) {
       const slot = claimAutoSyncSlot({ home, now: now() });
       if (!slot.claimed) delay = slot.lastAutoSyncAt + slot.intervalSeconds * 1000 - now();
     }
     if (delay > 0) {
-      await wait(Math.min(delay, 30_000));
+      await wait(Math.min(delay, waitingBackoff ? 5_000 : 30_000));
       continue;
     }
     let complete = false;

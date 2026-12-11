@@ -91,7 +91,7 @@ export async function createNodeSqliteReader() {
       readStepMetadata(filePath) {
         let db;
         try {
-          db = new DatabaseSync(filePath, { readOnly: true });
+          db = new DatabaseSync(filePath, { readOnly: true, timeout: 1500 });
           const rows = db.prepare(STEP_USAGE_SQL).all();
           return rows.map((r) => r.metadata).filter(Boolean);
         } finally {
