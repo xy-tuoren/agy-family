@@ -1260,6 +1260,14 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
   if (errEl) errEl.textContent = '';
   if (!name) return;
   const rawQuota = document.getElementById('newQuotaPct').value.trim();
+  if (typeof evaluateQuotaDraft === 'function') {
+    const draft = evaluateQuotaDraft(rawQuota, null);
+    if (!draft.valid) {
+      if (typeof syncNewMemberQuotaHint === 'function') syncNewMemberQuotaHint();
+      if (errEl) errEl.textContent = draft.text;
+      return;
+    }
+  }
   const quotaPct = rawQuota === '' ? null : Number(rawQuota);
   const rawEmail = (document.getElementById('newMemberEmail')?.value || '').trim();
   await withBtnLoading(btn, async () => {

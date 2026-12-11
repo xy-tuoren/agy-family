@@ -179,7 +179,7 @@ async function loadAdmin() {
     : '';
   const allocHint = document.getElementById('quotaAllocHint');
   if (allocHint) {
-    allocHint.style.color = pinnedSum > 100 ? 'var(--warn)' : 'var(--muted)';
+    allocHint.style.color = pinnedSum > 100 ? 'var(--danger)' : 'var(--muted)';
     if (!activeAdminMembers.length) {
       allocHint.textContent = '';
     } else if (pinnedMembers.length === 0) {
@@ -189,8 +189,8 @@ async function loadAdmin() {
         : '100% total · auto-equal (' + eq + '% each)';
     } else if (pinnedSum > 100) {
       allocHint.textContent = lang === 'zh'
-        ? '已指定 ' + pinnedSum + '%（超 100%，自动按比例归一化至 100%）' + zeroNote
-        : pinnedSum + '% pinned (>100%, auto-normalized to 100%)' + zeroNote;
+        ? '当前已分配 ' + pinnedSum + '%（超出 100%，请调低部分成员配额）' + zeroNote
+        : pinnedSum + '% allocated (>100%, please lower member quotas)' + zeroNote;
     } else if (autoMembers.length > 0) {
       const autoEach = Math.round((remPct / autoMembers.length) * 10) / 10;
       allocHint.textContent = pinnedSum === 0
@@ -198,12 +198,12 @@ async function loadAdmin() {
             ? '其余 ' + autoMembers.length + ' 人自动均分 100% (' + autoEach + '%/人)' + zeroNote
             : autoMembers.length + ' auto-split 100% (' + autoEach + '% each)' + zeroNote)
         : (lang === 'zh'
-            ? '已指定 ' + pinnedSum + '%，其余 ' + autoMembers.length + ' 人自动继承剩余 ' + remPct + '% (' + autoEach + '%/人)' + zeroNote
-            : pinnedSum + '% pinned; ' + autoMembers.length + ' unassigned auto-inherit ' + remPct + '% (' + autoEach + '% each)' + zeroNote);
+            ? '已指定 ' + pinnedSum + '% · 剩余可调 ' + remPct + '%（' + autoMembers.length + ' 人自动均分 ' + autoEach + '%/人）' + zeroNote
+            : pinnedSum + '% pinned · ' + remPct + '% left (' + autoMembers.length + ' auto-split ' + autoEach + '% each)' + zeroNote);
     } else {
       allocHint.textContent = (lang === 'zh'
-        ? '已手动分配 ' + pinnedSum + '% / 100%'
-        : pinnedSum + '% / 100% pinned') + zeroNote;
+        ? '已指定 ' + pinnedSum + '% / 100% · 剩余可调 ' + remPct + '%'
+        : pinnedSum + '% / 100% pinned · ' + remPct + '% available') + zeroNote;
     }
   }
   const createBtn = document.getElementById('createMemberBtn');
@@ -314,7 +314,14 @@ async function loadAdmin() {
             '<div class="field"><label>' + esc(t('roleLbl')) + '</label><select data-f="role"><option value="member"' + (!isMgr ? ' selected' : '') + '>' + esc(t('roleMember')) + '</option><option value="manager"' + (isMgr ? ' selected' : '') + '>' + esc(t('roleManager')) + '</option></select></div>' +
           '</div>' +
           '<div class="row-2">' +
-            '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空自动均分 · 0 = 仅网页端不分配' : 'Blank = auto-equal · 0 = web-only (no share)') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
+            '<div class="field">' +
+              '<div class="quota-field-head">' +
+                '<label>' + esc(t('quotaPctLbl')) + '</label>' +
+                '<button type="button" class="quota-fill-btn mono" data-act="fill-quota" data-id="' + esc(m.id) + '" data-quota-fill="' + esc(m.id) + '"></button>' +
+              '</div>' +
+              '<input data-f="quotaPct" data-quota-mid="' + esc(m.id) + '" class="mono" type="number" min="0" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空自动均分 · 0 = 仅网页端不分配' : 'Blank = auto-equal · 0 = web-only (no share)') + '" value="' + (m.quota_pct ?? '') + '" />' +
+              '<div class="quota-live-hint mono" data-quota-hint="' + esc(m.id) + '"></div>' +
+            '</div>' +
             '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#0891b2') + '" style="height:34px;padding:3px" /></div>' +
           '</div>' +
           '<div class="row-2">' +
@@ -331,6 +338,9 @@ async function loadAdmin() {
       '</div>';
     }).join('');
   }
+  syncNewMemberQuotaHint();
+  renderAdminQuotaSummaryBar();
+  adminMembersCache.forEach((m) => syncEditMemberQuotaHint(m.id, false));
 
   // Master Subscription Quota panel
   const mq = data.masterSubscriptionQuota || null;
@@ -702,6 +712,264 @@ document.getElementById('memberRows').addEventListener('click', (e) => {
   toggleMemberExpand(id);
 });
 
+function roundQuota1(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+function computeQuotaBudget(excludeId) {
+  let otherPinnedSum = 0;
+  let otherAutoCount = 0;
+  for (const m of adminMembersCache || []) {
+    if (!m || !m.active) continue;
+    if (excludeId && m.id === excludeId) continue;
+    if (m.quota_pct !== null && m.quota_pct !== undefined && m.quota_pct !== '' && Number(m.quota_pct) >= 0) {
+      otherPinnedSum += Number(m.quota_pct);
+    } else {
+      otherAutoCount += 1;
+    }
+  }
+  otherPinnedSum = roundQuota1(otherPinnedSum);
+  const maxAllowed = roundQuota1(Math.max(0, 100 - otherPinnedSum));
+  return { otherPinnedSum, otherAutoCount, maxAllowed };
+}
+
+function evaluateQuotaDraft(rawStr, excludeId) {
+  const budget = computeQuotaBudget(excludeId);
+  const trimmed = String(rawStr ?? '').trim();
+  if (trimmed === '') {
+    const autoCount = budget.otherAutoCount + 1;
+    const each = autoCount > 0 ? roundQuota1(budget.maxAllowed / autoCount) : 0;
+    const text = budget.maxAllowed <= 0
+      ? (lang === 'zh'
+          ? '其余成员已占满 100%（可留空均分或设为 0% 仅网页端）'
+          : 'Others already pinned 100% (leave blank or set 0% web-only)')
+      : (lang === 'zh'
+          ? '当前可分配剩余 ' + budget.maxAllowed + '%（留空则 ' + autoCount + ' 人自动均分，约 ' + each + '%/人）'
+          : budget.maxAllowed + '% available (blank splits across ' + autoCount + ', ~' + each + '% each)');
+    return {
+      valid: true,
+      isBlank: true,
+      val: null,
+      ...budget,
+      totalAfter: budget.otherPinnedSum,
+      remainingAfter: budget.maxAllowed,
+      overBy: 0,
+      tone: '',
+      text,
+    };
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) {
+    return {
+      valid: false,
+      isBlank: false,
+      val: n,
+      ...budget,
+      totalAfter: budget.otherPinnedSum,
+      remainingAfter: budget.maxAllowed,
+      overBy: 0,
+      tone: 'is-over',
+      text: lang === 'zh' ? '请输入 0–100 之间的有效数字' : 'Enter a valid number between 0 and 100',
+    };
+  }
+  const val = n === 0 ? 0 : roundQuota1(n);
+  const totalAfter = roundQuota1(budget.otherPinnedSum + val);
+  if (val > 100 || totalAfter > 100) {
+    const overBy = roundQuota1(Math.max(val - 100, totalAfter - 100));
+    return {
+      valid: false,
+      isBlank: false,
+      val,
+      ...budget,
+      totalAfter,
+      remainingAfter: 0,
+      overBy,
+      tone: 'is-over',
+      text: lang === 'zh'
+        ? '超出 ' + overBy + '%！总计 ' + totalAfter + '% / 100%（其他成员已占 ' + budget.otherPinnedSum + '%，最多可设 ' + budget.maxAllowed + '%）'
+        : 'Exceeds by ' + overBy + '%! Total ' + totalAfter + '% / 100% (others use ' + budget.otherPinnedSum + '%, max ' + budget.maxAllowed + '%)',
+    };
+  }
+  const remainingAfter = roundQuota1(Math.max(0, 100 - totalAfter));
+  if (remainingAfter === 0) {
+    const tone = budget.otherAutoCount > 0 ? 'is-warn' : 'is-full';
+    const text = budget.otherAutoCount > 0
+      ? (lang === 'zh'
+          ? '总计 100% / 100% · 已分满（另有 ' + budget.otherAutoCount + ' 位自动均分成员无剩余份额）'
+          : 'Total 100% / 100% · full (' + budget.otherAutoCount + ' auto-split member(s) have 0% left)')
+      : (lang === 'zh'
+          ? '总计 100% / 100% · 已分满（上限 ' + budget.maxAllowed + '%）'
+          : 'Total 100% / 100% · fully allocated (max ' + budget.maxAllowed + '%)');
+    return { valid: true, isBlank: false, val, ...budget, totalAfter, remainingAfter, overBy: 0, tone, text };
+  }
+  const autoSuffix = budget.otherAutoCount > 0
+    ? (lang === 'zh'
+        ? '（另 ' + budget.otherAutoCount + ' 人均分，上限 ' + budget.maxAllowed + '%）'
+        : ' (' + budget.otherAutoCount + ' auto-split, max ' + budget.maxAllowed + '%)')
+    : (lang === 'zh' ? '（上限 ' + budget.maxAllowed + '%）' : ' (max ' + budget.maxAllowed + '%)');
+  return {
+    valid: true,
+    isBlank: false,
+    val,
+    ...budget,
+    totalAfter,
+    remainingAfter,
+    overBy: 0,
+    tone: '',
+    text: lang === 'zh'
+      ? '总计 ' + totalAfter + '% / 100% · 还可再调 +' + remainingAfter + '%' + autoSuffix
+      : 'Total ' + totalAfter + '% / 100% · +' + remainingAfter + '% remaining' + autoSuffix,
+  };
+}
+
+function renderAdminQuotaSummaryBar(previewId, previewRaw) {
+  const box = document.getElementById('adminQuotaSummaryBar');
+  if (!box) return;
+  const active = (adminMembersCache || []).filter((m) => m && m.active);
+  if (!active.length && (previewRaw === undefined || String(previewRaw).trim() === '')) {
+    box.style.display = 'none';
+    return;
+  }
+  const segs = [];
+  let pinnedTotal = 0;
+  let autoCount = 0;
+  for (const m of active) {
+    let q = m.quota_pct !== null && m.quota_pct !== undefined && m.quota_pct !== '' ? Number(m.quota_pct) : null;
+    if (previewId && m.id === previewId && previewRaw !== undefined) {
+      const tStr = String(previewRaw).trim();
+      q = tStr === '' ? null : (Number.isFinite(Number(tStr)) && Number(tStr) >= 0 ? roundQuota1(Number(tStr)) : q);
+    }
+    if (q !== null && q >= 0) {
+      pinnedTotal = roundQuota1(pinnedTotal + q);
+      if (q > 0) segs.push({ name: m.name, color: m.color || 'var(--primary)', pct: q });
+    } else {
+      autoCount += 1;
+    }
+  }
+  if (previewId === '__new__' && previewRaw !== undefined) {
+    const tStr = String(previewRaw).trim();
+    const nv = Number(tStr);
+    if (tStr !== '' && Number.isFinite(nv) && nv > 0) {
+      const cleanNv = roundQuota1(nv);
+      pinnedTotal = roundQuota1(pinnedTotal + cleanNv);
+      const col = document.getElementById('newMemberColor')?.value || '#f54e00';
+      const nm = document.getElementById('newMemberName')?.value.trim() || (lang === 'zh' ? '新成员' : 'New');
+      segs.push({ name: nm, color: col, pct: cleanNv });
+    }
+  }
+  const isOver = pinnedTotal > 100;
+  const rem = roundQuota1(Math.max(0, 100 - pinnedTotal));
+  const overBy = roundQuota1(Math.max(0, pinnedTotal - 100));
+  const scale = isOver ? 100 / pinnedTotal : 1;
+  box.style.display = 'flex';
+  box.classList.toggle('is-over', isOver);
+  const statCls = isOver ? 'is-over' : rem === 0 ? 'is-full' : '';
+  const statTxt = isOver
+    ? (lang === 'zh' ? '总计 ' + pinnedTotal + '% / 100% · 超出 +' + overBy + '%' : 'Total ' + pinnedTotal + '% / 100% · over +' + overBy + '%')
+    : rem === 0
+      ? (lang === 'zh' ? '已分配 100% / 100% · 剩余可调 0%' : 'Allocated 100% / 100% · 0% left')
+      : (lang === 'zh' ? '已指定 ' + pinnedTotal + '% / 100% · 剩余可调 ' + rem + '%' : pinnedTotal + '% / 100% pinned · ' + rem + '% available');
+  const barsHtml = segs.map((s) =>
+    '<div class="quota-budget-seg" style="width:' + Math.max(1, roundQuota1(s.pct * scale)) + '%;background:' + esc(s.color) + '" title="' + esc(s.name + ' ' + s.pct + '%') + '"></div>',
+  ).join('');
+  const legendItems = segs.map((s) =>
+    '<span class="quota-budget-item mono"><span class="dot" style="width:6px;height:6px;background:' + esc(s.color) + '"></span>' + esc(s.name) + ' ' + s.pct + '%</span>',
+  );
+  if (rem > 0) {
+    legendItems.push(
+      '<span class="quota-budget-item mono" style="color:var(--body)">' +
+        '<span class="dot" style="width:6px;height:6px;background:var(--hairline-strong)"></span>' +
+        esc(autoCount > 0
+          ? (lang === 'zh' ? '剩余 ' + rem + '%（' + autoCount + ' 人均分）' : rem + '% left (' + autoCount + ' auto)')
+          : (lang === 'zh' ? '剩余可调 ' + rem + '%' : rem + '% available')) +
+      '</span>',
+    );
+  }
+  box.innerHTML =
+    '<div class="quota-budget-head">' +
+      '<span class="quota-budget-title">' + esc(lang === 'zh' ? '家庭组配额余量' : 'Family quota budget') + '</span>' +
+      '<span class="quota-budget-stat mono ' + statCls + '">' + esc(statTxt) + '</span>' +
+    '</div>' +
+    '<div class="quota-budget-track">' + barsHtml + '</div>' +
+    (legendItems.length ? '<div class="quota-budget-legend">' + legendItems.join('') + '</div>' : '');
+}
+
+function syncNewMemberQuotaHint() {
+  const input = document.getElementById('newQuotaPct');
+  const hint = document.getElementById('newQuotaLiveHint');
+  const maxBtn = document.getElementById('newQuotaMaxBtn');
+  const createBtn = document.getElementById('createMemberBtn');
+  if (!input || !hint) return;
+  const ev = evaluateQuotaDraft(input.value, null);
+  input.max = String(ev.maxAllowed);
+  input.classList.toggle('is-invalid', !ev.valid);
+  hint.className = 'quota-live-hint mono' + (ev.tone ? ' ' + ev.tone : '');
+  hint.textContent = ev.text;
+  if (maxBtn) {
+    if (ev.maxAllowed > 0) {
+      maxBtn.style.display = 'inline-flex';
+      maxBtn.textContent = lang === 'zh' ? '填满 ' + ev.maxAllowed + '%' : 'Fill ' + ev.maxAllowed + '%';
+      maxBtn.dataset.fillVal = String(ev.maxAllowed);
+    } else {
+      maxBtn.style.display = 'none';
+    }
+  }
+  if (createBtn) {
+    createBtn.disabled = createBtn.dataset.seatFull === '1' || !ev.valid;
+  }
+}
+
+function syncEditMemberQuotaHint(id, updateSummary) {
+  const form = document.getElementById('edit-form-' + id);
+  if (!form) return;
+  const input = form.querySelector('input[data-f="quotaPct"]');
+  const hint = form.querySelector('[data-quota-hint="' + id + '"]');
+  const fillBtn = form.querySelector('[data-quota-fill="' + id + '"]');
+  const saveBtn = form.querySelector('button[data-act="save-edit"]');
+  const errSpan = form.querySelector('[data-edit-err="' + id + '"]');
+  if (!input || !hint) return;
+  const ev = evaluateQuotaDraft(input.value, id);
+  input.max = String(ev.maxAllowed);
+  input.classList.toggle('is-invalid', !ev.valid);
+  hint.className = 'quota-live-hint mono' + (ev.tone ? ' ' + ev.tone : '');
+  hint.textContent = ev.text;
+  if (fillBtn) {
+    if (ev.maxAllowed > 0) {
+      fillBtn.style.display = 'inline-flex';
+      fillBtn.textContent = lang === 'zh' ? '设为上限 ' + ev.maxAllowed + '%' : 'Max ' + ev.maxAllowed + '%';
+      fillBtn.dataset.fillVal = String(ev.maxAllowed);
+    } else {
+      fillBtn.style.display = 'none';
+    }
+  }
+  if (saveBtn) saveBtn.disabled = !ev.valid;
+  if (errSpan && ev.valid) errSpan.textContent = '';
+  if (updateSummary) {
+    renderAdminQuotaSummaryBar(id, input.value);
+  }
+}
+
+document.getElementById('newQuotaPct')?.addEventListener('input', () => {
+  syncNewMemberQuotaHint();
+  renderAdminQuotaSummaryBar('__new__', document.getElementById('newQuotaPct').value);
+});
+document.getElementById('newQuotaMaxBtn')?.addEventListener('click', () => {
+  const btn = document.getElementById('newQuotaMaxBtn');
+  const inp = document.getElementById('newQuotaPct');
+  if (!btn || !inp || !btn.dataset.fillVal) return;
+  inp.value = btn.dataset.fillVal;
+  syncNewMemberQuotaHint();
+  renderAdminQuotaSummaryBar('__new__', inp.value);
+  inp.focus();
+});
+
+document.getElementById('adminMemberList').addEventListener('input', (e) => {
+  const inp = e.target.closest('input[data-quota-mid]');
+  if (!inp) return;
+  const id = inp.getAttribute('data-quota-mid');
+  if (id) syncEditMemberQuotaHint(id, true);
+});
+
 document.getElementById('adminMemberList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -709,12 +977,31 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   const id = btn.getAttribute('data-id');
   if (!id) return;
 
+  if (act === 'fill-quota') {
+    const form = document.getElementById('edit-form-' + id);
+    const inp = form?.querySelector('input[data-f="quotaPct"]');
+    if (inp && btn.dataset.fillVal) {
+      inp.value = btn.dataset.fillVal;
+      syncEditMemberQuotaHint(id, true);
+      inp.focus();
+    }
+    return;
+  }
   if (act === 'edit') {
-    document.getElementById('edit-form-' + id)?.classList.toggle('open');
+    const form = document.getElementById('edit-form-' + id);
+    const isNowOpen = form?.classList.toggle('open');
+    if (isNowOpen) syncEditMemberQuotaHint(id, true);
+    else renderAdminQuotaSummaryBar();
     return;
   }
   if (act === 'cancel-edit') {
-    document.getElementById('edit-form-' + id)?.classList.remove('open');
+    const form = document.getElementById('edit-form-' + id);
+    form?.classList.remove('open');
+    const savedM = (adminMembersCache || []).find((x) => x.id === id);
+    const inp = form?.querySelector('input[data-f="quotaPct"]');
+    if (inp && savedM) inp.value = savedM.quota_pct ?? '';
+    syncEditMemberQuotaHint(id, false);
+    renderAdminQuotaSummaryBar();
     return;
   }
   if (act === 'save-edit') {
@@ -723,6 +1010,12 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
     const errSpan = form.querySelector('[data-edit-err="' + id + '"]');
     if (errSpan) errSpan.textContent = '';
     const val = (f) => form.querySelector('[data-f="' + f + '"]').value;
+    const quotaDraft = evaluateQuotaDraft(val('quotaPct'), id);
+    if (!quotaDraft.valid) {
+      syncEditMemberQuotaHint(id, true);
+      if (errSpan) errSpan.textContent = quotaDraft.text;
+      return;
+    }
     const numOrNull = (f) => { const v = val(f).trim(); return v === '' ? null : Number(v); };
     const emailInput = val('email').trim();
     const patchBody = {
@@ -782,13 +1075,17 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   if (act === 'toggle') {
     const isActive = btn.getAttribute('data-active') === '1';
     await withBtnLoading(btn, async () => {
-      await adminReq('/api/admin/members/' + encodeURIComponent(id), {
-        method: 'PATCH',
-        body: JSON.stringify({ active: !isActive }),
-      });
-      showToast(lang === 'zh' ? (isActive ? '已停用成员' : '已恢复成员') : (isActive ? 'Member paused' : 'Member resumed'));
-      await loadAdmin();
-      await fetchBoard({ silent: true });
+      try {
+        await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          body: JSON.stringify({ active: !isActive }),
+        });
+        showToast(lang === 'zh' ? (isActive ? '已停用成员' : '已恢复成员') : (isActive ? 'Member paused' : 'Member resumed'));
+        await loadAdmin();
+        await fetchBoard({ silent: true });
+      } catch (err) {
+        showToast(err.message || (lang === 'zh' ? '操作失败' : 'Action failed'), 'err');
+      }
     });
     return;
   }

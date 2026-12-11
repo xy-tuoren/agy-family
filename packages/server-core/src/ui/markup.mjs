@@ -308,8 +308,12 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
               </div>
             </div>
             <div class="field">
-              <label data-i18n="quotaPctLbl">配额比例 (%) · 留空自动均分 · 0 = 不分配</label>
+              <div class="quota-field-head">
+                <label for="newQuotaPct" data-i18n="quotaPctLbl">配额比例 (%)</label>
+                <button type="button" class="quota-fill-btn mono" id="newQuotaMaxBtn" style="display:none"></button>
+              </div>
               <input id="newQuotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="留空自动均分 · 0 = 仅网页端不分配" />
+              <div class="quota-live-hint mono" id="newQuotaLiveHint"></div>
             </div>
           </div>
           <div class="field">
@@ -324,6 +328,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
           <div id="newInviteOut" style="display:none" class="invite-box mono"></div>
 
           <div class="sec-h" data-i18n="memberList">已添加成员</div>
+          <div id="adminQuotaSummaryBar" class="quota-budget-box" style="display:none"></div>
           <div id="adminMemberList"></div>
         </div>
 

@@ -48,6 +48,38 @@ import {
 import { deviceCoverageSql, recordPoolChanges } from '../usage-coverage.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from '../webhooks.mjs';
 
+function roundQuota1(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+function validateQuotaPctInput(rawVal) {
+  if (rawVal === undefined) return { provided: false, value: undefined, error: '' };
+  if (rawVal === null || (typeof rawVal === 'string' && rawVal.trim() === '')) {
+    return { provided: true, value: null, error: '' };
+  }
+  const n = Number(rawVal);
+  if (!Number.isFinite(n) || n < 0) {
+    return { provided: true, value: null, error: '配额比例必须为 0 到 100 之间的有效数字。' };
+  }
+  if (n > 100) {
+    return { provided: true, value: null, error: '单个成员配额比例不能超过 100%。' };
+  }
+  return { provided: true, value: parseQuotaPctInput(n), error: '' };
+}
+
+function sumPinnedQuota(rows, excludeId = null) {
+  let sum = 0;
+  for (const r of rows || []) {
+    if (!r || !r.active) continue;
+    if (excludeId && r.id === excludeId) continue;
+    if (r.quota_pct !== null && r.quota_pct !== undefined && r.quota_pct !== '') {
+      const n = Number(r.quota_pct);
+      if (Number.isFinite(n) && n >= 0) sum += n;
+    }
+  }
+  return roundQuota1(sum);
+}
+
 export async function handleAdminRoute({ request, url, path, now, ctx }) {
   if (!path.startsWith('/api/admin/')) return null;
 
@@ -181,7 +213,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
   }
 
   if (request.method === 'POST' && path === '/api/admin/members') {
-    const existingRows = await db.all('SELECT color FROM members');
+    const existingRows = await db.all('SELECT id, color, quota_pct, active FROM members');
     if ((existingRows || []).length >= MAX_FAMILY_MEMBERS) {
       return adminJsonRes(
         {
@@ -200,7 +232,27 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     const usedColors = new Set((existingRows || []).map((r) => String(r.color || '').toLowerCase()));
     const nextAutoColor = defaultPalette.find((c) => !usedColors.has(c)) || defaultPalette[(existingRows || []).length % defaultPalette.length];
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : nextAutoColor;
-    const quotaPct = parseQuotaPctInput(body.quotaPct);
+    const quotaParsed = validateQuotaPctInput(body.quotaPct);
+    if (quotaParsed.error) {
+      return adminJsonRes({ error: quotaParsed.error }, 400);
+    }
+    const quotaPct = quotaParsed.provided ? quotaParsed.value : null;
+    if (quotaPct !== null) {
+      const otherPinnedSum = sumPinnedQuota(existingRows);
+      const totalAfter = roundQuota1(otherPinnedSum + quotaPct);
+      if (totalAfter > 100) {
+        const availableQuotaPct = roundQuota1(Math.max(0, 100 - otherPinnedSum));
+        return adminJsonRes(
+          {
+            error: `成员配额总计不能超过 100%（已有成员已分配 ${otherPinnedSum}%，当前最多还可分配 ${availableQuotaPct}%）。`,
+            pinnedSum: otherPinnedSum,
+            availableQuotaPct,
+            requestedQuotaPct: quotaPct,
+          },
+          400,
+        );
+      }
+    }
     const emailParsed = await parseMemberEmailInput(body.email);
     const expectedEmailHash = emailParsed.action === 'set' ? emailParsed.hash : null;
     const emailHint = emailParsed.action === 'set' ? emailParsed.hint : null;
@@ -331,11 +383,38 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
             : 'member';
       const nextColor =
         body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color)) ? body.color : existing.color;
-      const nextQuotaPct = body.quotaPct === undefined ? existing.quota_pct : parseQuotaPctInput(body.quotaPct);
+      const quotaParsed = validateQuotaPctInput(body.quotaPct);
+      if (quotaParsed.error) {
+        return adminJsonRes({ error: quotaParsed.error }, 400);
+      }
+      const nextQuotaPct = quotaParsed.provided ? quotaParsed.value : existing.quota_pct;
       const nextDaily = body.dailyCapUsd === undefined ? existing.daily_cap_usd : body.dailyCapUsd === null ? null : Math.max(0, Number(body.dailyCapUsd));
       const nextWeekly = body.weeklyCapUsd === undefined ? existing.weekly_cap_usd : body.weeklyCapUsd === null ? null : Math.max(0, Number(body.weeklyCapUsd));
       const nextCycle = body.cycleCapUsd === undefined ? existing.cycle_cap_usd : body.cycleCapUsd === null ? null : Math.max(0, Number(body.cycleCapUsd));
       const nextActive = body.active === undefined ? existing.active : body.active ? 1 : 0;
+
+      const quotaOrActivationChanging = quotaParsed.provided || (Boolean(nextActive) && !existing.active);
+      if (quotaOrActivationChanging && nextActive && nextQuotaPct !== null && nextQuotaPct !== undefined) {
+        const allMembers = await db.all('SELECT id, quota_pct, active FROM members');
+        const otherPinnedSum = sumPinnedQuota(allMembers, id);
+        const totalAfter = roundQuota1(otherPinnedSum + Number(nextQuotaPct));
+        if (totalAfter > 100) {
+          const availableQuotaPct = roundQuota1(Math.max(0, 100 - otherPinnedSum));
+          const actionMsg =
+            !quotaParsed.provided && !existing.active
+              ? `无法恢复该成员：其已指定配额 ${nextQuotaPct}% 将使总配额达到 ${totalAfter}%（超过 100%），请先将其配额调至 ${availableQuotaPct}% 以内后再恢复。`
+              : `成员配额总计不能超过 100%（其他成员已分配 ${otherPinnedSum}%，当前最多可设为 ${availableQuotaPct}%）。`;
+          return adminJsonRes(
+            {
+              error: actionMsg,
+              pinnedSum: otherPinnedSum,
+              availableQuotaPct,
+              requestedQuotaPct: Number(nextQuotaPct),
+            },
+            400,
+          );
+        }
+      }
 
       let nextLockMode = normalizeMemberLockMode(existing.lock_mode);
       if (body.lockMode !== undefined) {

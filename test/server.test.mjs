@@ -5188,3 +5188,76 @@ test('provisional auto-lock & board visibility: substantial usage locks even whe
 
   db.close();
 });
+
+test('admin member quota cap: rejects total pinned quota > 100% on create/edit/resume and renders live remaining budget UI', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const app = createApp({ db, adminKey: 'cap100-key', publicBaseUrl: 'https://cap100.example.com' });
+  const ah = { 'X-Admin-Key': 'cap100-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://cap100.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. Reject single quota > 100 or negative on create
+  const overSingle = await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'Bad', quotaPct: 120 } });
+  assert.equal(overSingle.status, 400);
+  const negSingle = await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'Neg', quotaPct: -5 } });
+  assert.equal(negSingle.status, 400);
+
+  // 2. Create xy (50%) and lkj (20%) -> total 70%, 30% remaining
+  const xy = await (await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'xy', role: 'manager', quotaPct: 50 } })).json();
+  const lkj = await (await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'lkj', role: 'member', quotaPct: 20 } })).json();
+  assert.equal(xy.ok, true);
+  assert.equal(lkj.ok, true);
+
+  // 3. Creating a 3rd member with 35% (70 + 35 = 105 > 100) MUST fail with 400 & availableQuotaPct=30
+  const overCreate = await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'alice', quotaPct: 35 } });
+  assert.equal(overCreate.status, 400);
+  const overCreateBody = await overCreate.json();
+  assert.equal(overCreateBody.pinnedSum, 70);
+  assert.equal(overCreateBody.availableQuotaPct, 30);
+
+  // 4. Editing lkj from 20% to 55% (50 + 55 = 105 > 100) MUST fail with availableQuotaPct=50
+  const overPatch = await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { quotaPct: 55 } });
+  assert.equal(overPatch.status, 400);
+  const overPatchBody = await overPatch.json();
+  assert.equal(overPatchBody.pinnedSum, 50);
+  assert.equal(overPatchBody.availableQuotaPct, 50);
+
+  // 5. Editing lkj to exact remaining ceiling 50% (50 + 50 = 100) succeeds
+  const exactPatch = await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { quotaPct: 50 } });
+  assert.equal(exactPatch.status, 200);
+  assert.equal((await exactPatch.json()).quotaPct, 50);
+
+  // 6. Creating a 0% web-only member while active pinned sum is 100% still succeeds!
+  const webRes = await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'webonly', quotaPct: 0 } });
+  assert.equal(webRes.status, 201);
+
+  // 7. Pausing lkj (50%), allocating 40% to a new member (total 90%), then trying to resume lkj (90+50=140 > 100) -> 400!
+  assert.equal((await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { active: false } })).status, 200);
+  assert.equal((await req('/api/admin/members', { method: 'POST', headers: ah, body: { name: 'bob', quotaPct: 40 } })).status, 201);
+  const resumeOver = await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { active: true } });
+  assert.equal(resumeOver.status, 400);
+  assert.equal((await resumeOver.json()).availableQuotaPct, 10);
+
+  // Lowering lkj to 10% and resuming succeeds (50 + 40 + 10 = 100)
+  const resumeOk = await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { active: true, quotaPct: 10 } });
+  assert.equal(resumeOk.status, 200);
+
+  // 8. Dashboard HTML includes live quota budget bar, hint elements, and valid inline JS
+  const html = renderDashboardHtml({ boardTitle: 'Quota Cap Test' });
+  assert.ok(html.includes('id="adminQuotaSummaryBar"'));
+  assert.ok(html.includes('id="newQuotaLiveHint"'));
+  assert.ok(html.includes('id="newQuotaMaxBtn"'));
+  assert.ok(html.includes('evaluateQuotaDraft'));
+  assert.ok(html.includes('renderAdminQuotaSummaryBar'));
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    new vm.Script(m[1]);
+  }
+
+  db.close();
+});
