@@ -261,7 +261,7 @@ async function runMasterQuotaSync({
         });
         if (!quiet && refresh && probeRes.probed) {
           if (probeRes.captured) {
-            console.log('✓ Probed live master subscription quota via agy CLI (0 tokens).');
+            console.log('✓ Probed live master subscription quota via agy CLI.');
           } else {
             console.warn(`! Live quota probe did not return data (${probeRes.reason}); using cached value if available.`);
           }
@@ -351,7 +351,7 @@ async function uploadUsage({
           force: forceQuota,
         });
         if (!quiet && forceQuota) {
-          if (pRes.captured) console.log('✓ Probed live family subscription quota via agy CLI (0 tokens).');
+          if (pRes.captured) console.log('✓ Probed live family subscription quota via agy CLI.');
           else if (!pRes.probed && pRes.reason !== 'cache-fresh') console.log(`ℹ Live quota probe skipped (${pRes.reason}).`);
         }
       } catch {
@@ -644,7 +644,7 @@ async function performJoin({ rawInvite, noHook = false }) {
 
   await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
   if (!noHook) {
-    console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime (0 tokens).');
+    console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime.');
   }
   return next;
 }
@@ -705,10 +705,10 @@ async function bindMasterAccountLocally({
     if (existingQ) {
       await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey });
     } else if (!localNow?.emailHash || !resolvedHash || localNow.emailHash === resolvedHash) {
-      console.log('ℹ Probing live master subscription quota via agy CLI (0 tokens)...');
+      console.log('ℹ Probing live master subscription quota via agy CLI...');
       const syncRes = await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey, refresh: true });
       if (!syncRes) {
-        console.log('ℹ Quota auto-refreshes whenever the bound master account is active (0 tokens), or refresh immediately with `agy-family sync --refresh-quota`.');
+        console.log('ℹ Quota auto-refreshes whenever the bound master account is active, or refresh immediately with `agy-family sync --refresh-quota`.');
       }
     } else {
       console.log('ℹ Quota auto-refreshes whenever the bound master account is signed in (or via any verified family member), or refresh with `agy-family sync --refresh-quota`.');

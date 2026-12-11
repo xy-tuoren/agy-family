@@ -492,7 +492,7 @@ function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
       `如需继续使用，请切换到自己的非家庭组 Google 账号（切号后自动放行），或联系管理员在后台解锁；输入 /family 可查看详情${link ? `（${link}）` : ''}。`,
     );
   }
-  return `🔒 agy-family 已拦截本次请求（0 Tokens）：${parts.join(' ')}`;
+  return `🔒 agy-family 已拦截本次请求：${parts.join(' ')}`;
 }
 
 function resolveCurrentVersionState({ localVersion = HOOK_CLIENT_VERSION, lockSnap = null, lastRes = null } = {}) {
@@ -525,7 +525,7 @@ function formatVersionBlockedMessage({ versionInfo, cfg } = {}) {
   const local = versionInfo?.local ? `v${versionInfo.local}` : `v${HOOK_CLIENT_VERSION}`;
   const link = boardLinkFromConfig(cfg);
   return (
-    `🔒 agy-family 已拦截本次请求（0 Tokens）：当前客户端版本 ${local} 低于家庭组最低版本门禁 ${target}，用量同步已暂停。` +
+    `🔒 agy-family 已拦截本次请求：当前客户端版本 ${local} 低于家庭组最低版本门禁 ${target}，用量同步已暂停。` +
     `请先在终端运行 agy-family update && agy-family sync 升级并恢复同步后继续使用` +
     `（或切换到自己的非家庭组 Google 账号，切号后自动放行；输入 /family 查看详情${link ? `：${link}` : ''}）。`
   );
@@ -698,7 +698,7 @@ function formatStatusText(board, cfg) {
     });
 
   const lines = [
-    `${sanitizePlainInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel} (0 tokens)`,
+    `${sanitizePlainInline(board.boardTitle, 60) || 'Google 家庭组透明看板'} · ${periodLabel}`,
     '',
     ...(masterLine ? [masterLine] : []),
     summaryLine,
@@ -934,7 +934,7 @@ export async function handlePreInvocation(
   if (cmd.kind === 'help') {
     return buildZeroTokenResponse(
       [
-        '/family 指令速查 (0 tokens)',
+        '/family 指令速查',
         '',
         '- /family 或 /family 7d / /family cycle / /family 30d — 查看家庭组用量排行与主号订阅余量',
         '- /family ls — 一览本机管理与加入的所有家庭组（网址、主号、成员与当前账号）',
@@ -954,7 +954,7 @@ export async function handlePreInvocation(
     const mCfg = readMasterConfig({ home });
     const tapSt = inspectStatusLineTap({ home });
 
-    const lines = ['agy-family 家庭组与账号总览 (0 tokens)', ''];
+    const lines = ['agy-family 家庭组与账号总览', ''];
     lines.push(
       `本机当前 Antigravity 账号：${localAcct ? `${localAcct.maskedEmail} (${localAcct.source})` : '未检测到本地登录'}`,
     );
@@ -1037,7 +1037,7 @@ export async function handlePreInvocation(
     const preview = JSON.stringify(last, null, 2);
     const trimmed = preview.length > 3500 ? `${preview.slice(0, 3500)}\n... (已截断，完整内容请运行 agy-family audit)` : preview;
     return buildZeroTokenResponse(
-      `最近一次上报原始 JSON（隐私审计 · 0 tokens）：\n\n${trimmed}`,
+      `最近一次上报原始 JSON（隐私审计）：\n\n${trimmed}`,
     );
   }
 
@@ -1087,11 +1087,11 @@ export async function handlePreInvocation(
       const roleNote = ticketRes.scope === 'admin' ? '管理员免密会话' : '成员免密会话';
       if (opened) {
         return buildZeroTokenResponse(
-          `✅ 已在默认浏览器打开家庭组看板（${roleNote} · 0 tokens）：${openUrl}\n\n若浏览器未自动弹出，可复制下方一次性登录链接（${ticketRes.expiresInSec}s 单次有效，已被浏览器打开则自动失效）：\n${ticketRes.enterUrl}`,
+          `✅ 已在默认浏览器打开家庭组看板（${roleNote}）：${openUrl}\n\n若浏览器未自动弹出，可复制下方一次性登录链接（${ticketRes.expiresInSec}s 单次有效，已被浏览器打开则自动失效）：\n${ticketRes.enterUrl}`,
         );
       }
       return buildZeroTokenResponse(
-        `一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）：\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 agy-family open${cmd.group ? ` ${sanitizePlainInline(cmd.group, 40)}` : ''} 自动拉起浏览器。`,
+        `一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效）：\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 agy-family open${cmd.group ? ` ${sanitizePlainInline(cmd.group, 40)}` : ''} 自动拉起浏览器。`,
       );
     } catch (err) {
       return buildZeroTokenResponse(`❌ 无法签发一次性登录票据：${sanitizePlainInline(err?.message || err, 200)}`);
