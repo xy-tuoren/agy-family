@@ -2,6 +2,34 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.7.1] - 2026-12-10
+
+### Added
+- **Interactive batch quota editor & 100% total cap enforcement** (`packages/server-core/src/routes/admin.mjs`, `packages/server-core/src/ui/script-admin.mjs`, `packages/server-core/src/ui/styles-modals.mjs`):
+  - Enforced a hard `<= 100%` total pinned quota cap across create, edit, resume, and a new atomic `PUT /api/admin/members/quotas` batch endpoint, with live remaining-budget bars, per-input headroom hints, and one-click ceiling fill buttons.
+  - Added an inline batch quota editor featuring a draggable multi-segment allocation bar (with live split tooltips), vertically stacked per-member sliders that proportionally rebalance peers to stay `<= 100%`, unified `%` numeric pills, and an all-active `Split evenly` (`一键均分`) action.
+- **Personal member status banner (`#myStatusBanner`) & manual-lock edit reminder** (`packages/server-core/src/ui/markup.mjs`, `packages/server-core/src/ui/script-board.mjs`, `packages/server-core/src/ui/script-admin.mjs`):
+  - Displays actionable self-service guidance at the top of the board for locked members (pool scope, reset countdown, alternative pool / personal account tip) and version-blocked clients (with one-click copy update command), remaining hidden when healthy.
+  - Added an inline amber checkbox in the member edit form when editing a manually locked member so raising quota can optionally restore `auto` policy on save.
+- **Idle coverage heartbeat & quieter board presentation** (`packages/cli/bin/agy-family.mjs`, `packages/server-core/src/ui/script-board.mjs`):
+  - Decoupled member coverage heartbeats (`last-idle-coverage-push.json`, every 10 minutes) from master quota pushes so active idle machines (including the family manager) keep `usageThroughAt` fresh without stalling peer reconciliation.
+  - Quieted collapsed member table headers to `周池` (`Weekly`) and moved long pending-sync member lists into tooltips.
+
+### Fixed
+- **Windows `/family open` browser launch inside hooks** (`packages/cli/src/browser.mjs`):
+  - Switched browser opening on Windows to synchronous `spawnSync` via native Win32 `rundll32.exe url.dll,FileProtocolHandler` (with synchronous PowerShell `$env:AGY_FAMILY_OPEN_URL` and `cmd start` fallbacks) so Antigravity hook Job Objects no longer terminate async launcher processes before the browser opens.
+- **Single-chat deletion false-alarm reduction & inline admin dismiss** (`packages/server-core/src/routes/sync.mjs`, `packages/server-core/src/stats/board.mjs`, `packages/server-core/src/ui/script-board.mjs`, `packages/server-core/src/ui/script-admin.mjs`):
+  - Downgraded routine single-chat sidebar cleanup (`1` vanished chat `< 120` steps without dummy padding or in-place shrinkage) to `severity: 'info'` (excluded from red `风险 N` badges and Webhook alerts) and added a one-click inline `忽略` (`Dismiss`) button in expanded member details for admins.
+
+### Docs
+- Added dedicated **Over-Quota Auto-Interception** sections to `README.md` and `README.en.md`.
+
+## [0.7.0] - 2026-12-10
+
+### Added
+- **Provisional auto-lock unblock & explicit board lock states**: Enabled `auto-lock` to trigger on substantial reported usage even when peers are offline/idle (auto-releasing once peers sync if diluted below limit), and surfaced explicit badges (`已自动锁（仅限 Gemini 池）`, `暂缓自动锁（待 xxx 同步）`, `已手动锁`) on both the board and member details.
+- **Direct browser launch from `/family open`**: Wired `/family open` in `hook.mjs` to auto-open the one-time ticket URL in the default browser (unless `--link` is passed) and removed noisy `（0 Tokens）` copy from user-facing CLI/hook messages.
+
 ## [0.6.62] - 2026-12-10
 
 ### Fixed
