@@ -2,9 +2,10 @@
 
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { loadSqliteSync } from '../../core/src/quiet-sqlite-warning.mjs';
 
 export function createSqliteAdapter(dbPath = ':memory:') {
+  const { DatabaseSync } = loadSqliteSync();
   if (dbPath !== ':memory:') {
     mkdirSync(dirname(dbPath), { recursive: true });
   }

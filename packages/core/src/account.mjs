@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { estimateUsageUsd } from './pricing.mjs';
+import { loadSqliteAsync } from './quiet-sqlite-warning.mjs';
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
 const EMAIL_BASIC_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -284,7 +285,7 @@ export function inspectHostedRootAuth(conversationsDir) {
 async function readEmailFromIdeStateDb(dbPath, sqlJsModule = null) {
   if (!dbPath || !existsSync(dbPath)) return '';
   try {
-    const { DatabaseSync } = await import('node:sqlite');
+    const { DatabaseSync } = await loadSqliteAsync();
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       const row = db.prepare("SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus'").get();

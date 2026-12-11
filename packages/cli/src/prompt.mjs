@@ -13,6 +13,7 @@ import {
   normalizeEmail,
 } from '../../core/src/account.mjs';
 import { readMasterConfig } from '../../core/src/quota.mjs';
+import { loadSqliteAsync } from '../../core/src/quiet-sqlite-warning.mjs';
 
 function decodeJwtEmail(jwt) {
   if (typeof jwt !== 'string' || !jwt.includes('.')) return '';
@@ -73,7 +74,7 @@ async function readDesktopStateDbEmail({ home, platform, env }) {
     if (!dbPath || !existsSync(dbPath)) continue;
     let db;
     try {
-      const { DatabaseSync } = await import('node:sqlite');
+      const { DatabaseSync } = await loadSqliteAsync();
       db = new DatabaseSync(dbPath, { readOnly: true });
       const row = db.prepare("SELECT value FROM ItemTable WHERE key = 'antigravityAuthStatus'").get();
       if (row?.value) {

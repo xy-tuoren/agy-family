@@ -5,13 +5,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { loadSqliteSync } from '../../core/src/quiet-sqlite-warning.mjs';
 import { claimAutoSyncSlot, resolveSyncIntervalSeconds } from '../../core/src/sync-interval.mjs';
 
 const stateDir = (home) => join(home, '.config', 'agy-family');
 
 function openLocalDb(home, name) {
+  const { DatabaseSync } = loadSqliteSync();
   const dir = stateDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, name);

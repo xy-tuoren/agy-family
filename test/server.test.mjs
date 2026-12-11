@@ -4484,6 +4484,10 @@ test('device_version_state migration preserves newer recovered devices and UI su
   const singleEn = runRender('en', [{ suffix: 'bbbb', version: '0.6.50', minVersion: '0.6.54', status: 'blocked', blockedAt: t2, observedAt: t2 }], true);
   assert.match(singleEn, /1 device needs updating/);
   assert.match(singleEn, /class="btn btn-sm" data-recovery-copy="agy-family update"/);
+  assert.match(singleEn, /ver-rec-card is-blocked/);
+  assert.match(singleEn, /ver-rec-ver-row/);
+  assert.match(singleEn, /ver-rec-actions/);
+  assert.doesNotMatch(singleEn, /· #bbbb/);
 });
 
 test('mobile settings modal enforces min-height: 0 scroll containers and background scroll lock', () => {

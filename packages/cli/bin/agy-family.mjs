@@ -1,14 +1,7 @@
 #!/usr/bin/env node
 // Zero-dependency unified CLI client, Antigravity /family Hook host, and self-host launcher for agy-family.
 
-const _origEmitWarning = process.emitWarning;
-process.emitWarning = function (warning, ...args) {
-  const msg = typeof warning === 'string' ? warning : warning?.message || '';
-  const type = typeof args[0] === 'string' ? args[0] : warning?.name || '';
-  if (type === 'ExperimentalWarning' && /sqlite/i.test(msg)) return;
-  return _origEmitWarning.call(this, warning, ...args);
-};
-
+import '../../core/src/quiet-sqlite-warning.mjs';
 import { execSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';

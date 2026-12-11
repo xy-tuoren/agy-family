@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { inspectHostedRootAuth, normalizeSha256Hex } from './account.mjs';
 import { parseStepUsageMetadata } from './protobuf.mjs';
+import { loadSqliteAsync } from './quiet-sqlite-warning.mjs';
 import { isHostedUsageSource } from './usage-sources.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
 
@@ -84,7 +85,7 @@ export function defaultConversationRoots(home = homedir(), {
 
 export async function createNodeSqliteReader() {
   try {
-    const { DatabaseSync } = await import('node:sqlite');
+    const { DatabaseSync } = await loadSqliteAsync();
     return {
       name: 'node:sqlite',
       readStepMetadata(filePath) {

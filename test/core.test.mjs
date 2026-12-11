@@ -2078,3 +2078,38 @@ test('Orca cross-volume fallback uses the Windows runtime user profile', (t) => 
   } });
   assert.ok(roots.some((root) => root.dir === dir && root.source === 'orca'));
 });
+
+test('quiet-sqlite-warning suppresses Node 22 SQLite ExperimentalWarning without hiding other warnings or statically importing node:sqlite', async () => {
+  const { loadSqliteAsync, loadSqliteSync, suppressSqliteExperimentalWarning } = await import(
+    '../packages/core/src/quiet-sqlite-warning.mjs'
+  );
+  const emitted = [];
+  const fakeProc = {
+    emitWarning(warning, ...args) {
+      emitted.push({ warning, args });
+    },
+  };
+  assert.equal(suppressSqliteExperimentalWarning(fakeProc), true);
+  // String-form, options-object-form, and Error-form SQLite ExperimentalWarnings are all suppressed
+  fakeProc.emitWarning('SQLite is an experimental feature and might change at any time', 'ExperimentalWarning');
+  fakeProc.emitWarning('SQLite is an experimental feature and might change at any time', { type: 'ExperimentalWarning' });
+  const errWarn = new Error('SQLite is an experimental feature');
+  errWarn.name = 'ExperimentalWarning';
+  fakeProc.emitWarning(errWarn);
+  assert.equal(emitted.length, 0);
+
+  // Unrelated warnings must still pass through untouched
+  fakeProc.emitWarning('Some other experimental feature', 'ExperimentalWarning');
+  fakeProc.emitWarning('Deprecated API usage', 'DeprecationWarning');
+  assert.equal(emitted.length, 2);
+
+  // Lazy loaders both return working DatabaseSync
+  assert.equal(typeof loadSqliteSync().DatabaseSync, 'function');
+  assert.equal(typeof (await loadSqliteAsync()).DatabaseSync, 'function');
+
+  // Ensure pending-sync.mjs and db-sqlite.mjs never use hoisted static `import ... from 'node:sqlite'`
+  for (const rel of ['packages/cli/src/pending-sync.mjs', 'packages/server-node/src/db-sqlite.mjs', 'packages/cli/bin/agy-family.mjs']) {
+    const src = readFileSync(join(process.cwd(), rel), 'utf8');
+    assert.doesNotMatch(src, /^\s*import\s+[^\n]*['"]node:sqlite['"]/m, `${rel} must not statically import node:sqlite`);
+  }
+});
