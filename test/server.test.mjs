@@ -4488,6 +4488,8 @@ test('device_version_state migration preserves newer recovered devices and UI su
   assert.match(singleEn, /ver-rec-ver-row/);
   assert.match(singleEn, /ver-rec-actions/);
   assert.doesNotMatch(singleEn, /· #bbbb/);
+  // Guard against Cloudflare Wrangler / esbuild keepNames injecting __name(...) into Function.toString() serialized into browser HTML
+  assert.doesNotMatch(renderVersionReports.toString(), /\b(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>|\bfunction\s+\w+\s*\((?!reports\b)/);
 });
 
 test('mobile settings modal enforces min-height: 0 scroll containers and background scroll lock', () => {

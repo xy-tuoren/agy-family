@@ -5,7 +5,8 @@ import { safeVersion } from '../../../core/src/version-recovery.mjs';
 import { formatPendingWindow } from '../../../core/src/quota-display.mjs';
 
 export function renderScriptCore() {
-  return `const safeVersion = ${safeVersion.toString()};
+  return `const __name = (target) => target;
+const safeVersion = ${safeVersion.toString()};
 const renderVersionReports = ${renderVersionReports.toString()};
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-recovery-copy]');
