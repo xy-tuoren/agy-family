@@ -229,7 +229,7 @@ let minVerMenuOptions = [];
 let minVerFocusIdx = -1;
 
 function getMinVerServerLatest() {
-  return String(adminServerVersion || boardServerVersion || '0.6.62').replace(/^v/i, '').trim();
+  return String(adminServerVersion || boardServerVersion || '0.7.0').replace(/^v/i, '').trim();
 }
 
 function normalizeMinVerDraft(raw) {
