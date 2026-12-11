@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.7.2] - 2026-12-10
+
+### Added
+- **Dashboard navbar update indicator & dedicated upgrade modal** (`packages/server-core/src/release-check.mjs`, `packages/server-core/src/index.mjs`, `packages/server-core/src/ui/`):
+  - Added an isolate-cached `GET /api/release/latest` endpoint (1h TTL, zero D1 writes, npm registry primary with GitHub Releases fallback, opt-out via `DISABLE_UPDATE_CHECK=1`) that highlights the top-left version pill (`● vX.Y.Z → vA.B.C`) and Admin sidebar version button when a newer version is available.
+  - Clicking the version pill opens a dedicated **Version & Updates** modal showing release notes, recheck action, copyable `agy-family update --server` / AI upgrade prompt / `agy-family update`, and one-click cloud deploy when configured.
+- **One-click cloud Deploy Hook upgrade (`POST /api/admin/upgrade`)** (`packages/server-core/src/routes/admin.mjs`, `packages/worker/src/index.mjs`, `packages/server-node/src/server.mjs`):
+  - Supported configuring an HTTPS Deploy Hook URL + optional secret Bearer Token in Admin Console (`Quotas & Rules → Advanced`) or via `DEPLOY_HOOK_URL` / `DEPLOY_HOOK_TOKEN` env vars (compatible with Cloudflare Workers Builds Deploy Hooks, Docker Watchtower / Coolify / Portainer, etc.).
+  - Enforced strict SSRF URL validation, `redirect: 'manual'`, server-side secret masking (raw token never returned to browsers), 30s trigger cooldown, and automatic `/health` polling until the new version comes online.
+
 ## [0.7.1] - 2026-12-10
 
 ### Added
