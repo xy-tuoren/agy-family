@@ -362,8 +362,14 @@ async function loadMemberDetail(memberId, opts) {
     const subPoolItem = (lbl, poolObj) => {
       if (!poolObj || !poolObj.available) return '';
       const st = poolObj.status || 'ok';
-      if (st === 'pending') return '<div class="detail-win-head"><span>' + esc(lbl) + '</span><strong>' +
-        (lang === 'zh' ? '个人份额待核对' : 'Personal share pending') + '</strong></div>';
+      if (st === 'pending') {
+        return '<div class="detail-pool-card is-pending">' +
+          '<div class="detail-pool-head">' +
+            '<span class="detail-pool-title">' + esc(lbl) + '</span>' +
+            '<span class="detail-prov-tag">' + esc(lang === 'zh' ? '份额待核对' : 'Share pending') + '</span>' +
+          '</div>' +
+        '</div>';
+      }
       const usedPool = Number(poolObj.memberPoolPct) || 0;
       const relPct = Number(poolObj.quotaUsedPct) || 0;
       const isZeroQ = quotaPct === 0 && !q.isAutoQuota;
@@ -374,35 +380,43 @@ async function loadMemberDetail(memberId, opts) {
       let subLeft = '';
       if (isZeroQ) {
         subLeft = usedPool <= 0
-          ? (lang === 'zh' ? '未分配 Antigravity 额度（仅网页端）' : 'No Antigravity share (web-only)')
-          : (lang === 'zh' ? '未分配额度却消耗总池 +' + usedPool + '%' : 'Used +' + usedPool + '% with 0% share');
+          ? (lang === 'zh' ? '仅网页端 · 未分配额度' : 'Web-only · 0% share')
+          : (lang === 'zh' ? '未分配额度 · 消耗总池 +' + usedPool + '%' : 'Used +' + usedPool + '% on 0% share');
       } else if (usedPool <= 0) {
         subLeft = lang === 'zh' ? '本轮暂未消耗' : 'No usage this cycle';
       } else if (st === 'over' && overDiff > 0) {
         subLeft = lang === 'zh'
-          ? '超额 +' + overDiff + '%（' + (multiple >= 1.5 ? '达限额 ' + multiple + ' 倍' : '达个人限额 ' + relPct + '%') + '）'
-          : 'Over +' + overDiff + '% (' + (multiple >= 1.5 ? multiple + '× limit' : relPct + '% of limit') + ')';
+          ? '超额 +' + overDiff + '% · ' + (multiple >= 1.5 ? '限额 ' + multiple + ' 倍' : '个人 ' + relPct + '%')
+          : 'Over +' + overDiff + '% · ' + (multiple >= 1.5 ? multiple + '× limit' : relPct + '% of limit');
       } else if (st !== 'over' && relPct >= 100) {
-        subLeft = lang === 'zh' ? '已用满个人限额 (100%)' : 'Personal limit reached (100%)';
+        subLeft = lang === 'zh' ? '已用满个人限额 100%' : 'Personal limit 100%';
       } else {
-        subLeft = lang === 'zh' ? '达个人限额 ' + relPct + '%' : relPct + '% of personal limit';
+        subLeft = lang === 'zh' ? '个人限额 ' + relPct + '%' : relPct + '% of limit';
       }
-      const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
-      const provHint = poolObj.provisional
-        ? (lang === 'zh' ? ' · 含待同步设备' : ' · pending sync')
+      const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets ' + cd) : '';
+      const provTag = poolObj.provisional
+        ? '<span class="detail-prov-tag" title="' + esc(lang === 'zh' ? '有设备尚未同步最新数据，当前为估算值' : 'Some devices have pending sync; value is estimated') + '">' + esc(lang === 'zh' ? '含待同步' : 'pending sync') + '</span>'
         : '';
       const poolBadge = st === 'over'
-        ? ' <span class="ntag ntag-over">' + esc(lang === 'zh' ? '超额' : 'Over') + '</span>'
+        ? '<span class="ntag ntag-over">' + esc(lang === 'zh' ? '超额' : 'Over') + '</span>'
         : (st !== 'over' && relPct >= 100
-            ? ' <span class="ntag ntag-warn">' + esc(lang === 'zh' ? '已满额' : 'Full') + '</span>'
+            ? '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? '已满额' : 'Full') + '</span>'
             : '');
-      return '<div>' +
-        '<div class="detail-win-head" style="margin-bottom:2px">' +
-          '<span style="color:var(--body)">' + esc(lbl) + poolBadge + '</span>' +
-          '<span class="mono"><strong class="meter-pct ' + esc(st) + '">' + (lang === 'zh' ? '估算 ' : 'Est. ') + usedPool + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '%</span></span>' +
+      const cardStateCls = st === 'over' ? ' is-over' : (st === 'warn' || relPct >= 100 ? ' is-warn' : '');
+      return '<div class="detail-pool-card' + cardStateCls + '">' +
+        '<div class="detail-pool-head">' +
+          '<span class="detail-pool-title-grp"><span class="detail-pool-title">' + esc(lbl) + '</span>' + poolBadge + '</span>' +
+          '<span class="detail-pool-val mono">' +
+            '<span class="detail-pool-est">' + esc(lang === 'zh' ? '估算' : 'Est.') + '</span>' +
+            '<strong class="meter-pct ' + esc(st) + '">' + usedPool + '%</strong>' +
+            '<span class="detail-pool-cap">/ ' + quotaPct + '%</span>' +
+          '</span>' +
         '</div>' +
-        '<div class="detail-win-sub mono"><span>' + esc(subLeft + provHint) + '</span>' + (resetTxt ? '<span>' + esc(resetTxt) + '</span>' : '') + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
+        '<div class="detail-pool-meta mono">' +
+          '<span class="detail-pool-meta-left"><span>' + esc(subLeft) + '</span>' + provTag + '</span>' +
+          (resetTxt ? '<span class="detail-pool-reset">' + esc(resetTxt) + '</span>' : '') +
+        '</div>' +
       '</div>';
     };
 
@@ -415,9 +429,9 @@ async function loadMemberDetail(memberId, opts) {
         : isSubMode
           ? '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">· ' + fmtUsd(usedUsd) + '</span>'
           : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>';
-      return '<div>' +
+      return '<div class="detail-hist-row">' +
         '<div class="detail-win-head">' +
-          '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
+          '<span class="detail-hist-lbl">' + esc(lbl) + '</span>' +
           '<span class="mono">' + rightTxt + '</span>' +
         '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
@@ -663,13 +677,18 @@ async function loadMemberDetail(memberId, opts) {
       : '<div class="detail-foot-meta mono"><span>' + esc(lang === 'zh' ? '本窗口累计' : 'Window total') + '</span><span>' + (d.periodSteps || 0) + (lang === 'zh' ? ' 轮 · ' : ' steps · ') + fmtTok(d.periodTokens || 0) + '</span></div>';
 
     const detailWinHtml = isSubMode && q.subscription
-      ? subPoolItem(lang === 'zh' ? '本轮 Gemini 周限额' : 'Gemini weekly limit', q.subscription.gemini) +
-        subPoolItem(lang === 'zh' ? '本轮 Claude 周限额' : 'Claude weekly limit', q.subscription.thirdParty) +
-        shareWinItem(lang === 'zh' ? '今日历史用量占比' : 'Today usage', q.today, caps.dailyUsedUsd) +
-        shareWinItem(lang === 'zh' ? '近 7 天历史用量占比' : '7d usage', q.weekly, caps.weeklyUsedUsd)
-      : shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
-        shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
-        shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd);
+      ? subPoolItem(lang === 'zh' ? 'Gemini 周限额' : 'Gemini weekly', q.subscription.gemini) +
+        subPoolItem(lang === 'zh' ? 'Claude 周限额' : 'Claude weekly', q.subscription.thirdParty) +
+        '<div class="detail-hist-box">' +
+          '<div class="detail-hist-head">' + esc(lang === 'zh' ? '历史用量占比' : 'Historical usage share') + '</div>' +
+          shareWinItem(lang === 'zh' ? '今日' : 'Today', q.today, caps.dailyUsedUsd) +
+          shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
+        '</div>'
+      : '<div class="detail-hist-box">' +
+          shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
+          shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
+          shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd) +
+        '</div>';
 
     box.innerHTML =
       '<div class="detail-grid' + (silent ? '' : ' agf-reveal') + '">' +

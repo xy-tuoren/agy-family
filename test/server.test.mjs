@@ -4954,6 +4954,8 @@ test('minimum client version gate: latest auto-follow mode, version selector opt
   assert.ok(html.includes('id="accessModeSeg"'));
   assert.ok(html.includes('class="rules-save-bar"'));
   assert.ok(html.includes('syncRulesControlsUi'));
+  assert.ok(html.includes('detail-pool-card'));
+  assert.ok(html.includes('detail-hist-box'));
   const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.ok(scriptMatches.length >= 1);
   for (const m of scriptMatches) {
