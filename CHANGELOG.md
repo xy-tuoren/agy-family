@@ -2,6 +2,13 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.61] - 2026-12-10
+
+### Changed
+- **Refined member detail "Quota limits & history" column typography & grouping** (`packages/server-core/src/ui/script-board.mjs`, `packages/server-core/src/ui/styles-modals.mjs`):
+  - Placed each weekly quota pool (`Gemini 周限额` / `Claude 周限额`) in a compact inset card with vertically centered status badge, progress bar directly under the header ratio, and a clean 2-slot metadata row underneath (replacing the wide full-width parenthesis + middle-dot text wrap with an inline `含待同步` chip and right-aligned reset countdown).
+  - Grouped historical usage rows (`今日` / `近 7 天`) inside a dedicated inset container (`历史用量占比`) for cleaner visual hierarchy and rhythm above the 2×2 token breakdown tiles.
+
 ## [0.6.60] - 2026-12-10
 
 ### Changed
