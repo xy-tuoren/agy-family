@@ -1055,18 +1055,16 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
       const numVal = getBatchNumericVal(m);
       const col = m.color || 'var(--primary)';
       return '<div class="quota-batch-row">' +
-        '<div class="quota-batch-row-top">' +
-          '<span class="quota-batch-name"><span class="dot" style="width:7px;height:7px;background:' + esc(col) + '"></span><span>' + esc(m.name) + '</span></span>' +
-          '<span class="quota-batch-inp-wrap"><input class="mono" type="number" min="0" max="100" step="0.5" data-batch-qid="' + esc(m.id) + '" placeholder="' + esc(lang === 'zh' ? '均分' : 'auto') + '" value="' + esc(String(val ?? '')) + '" /><span class="quota-batch-unit mono">%</span></span>' +
-        '</div>' +
+        '<span class="quota-batch-name"><span class="dot" style="width:7px;height:7px;background:' + esc(col) + '"></span><span>' + esc(m.name) + '</span></span>' +
         '<input class="quota-batch-range" type="range" min="0" max="100" step="1" data-batch-range="' + esc(m.id) + '" value="' + numVal + '" style="--q-color:' + esc(col) + ';--q-pct:' + numVal + '%" aria-label="' + esc(m.name) + '" />' +
+        '<span class="quota-batch-inp-wrap"><input class="mono" type="number" min="0" max="100" step="0.5" data-batch-qid="' + esc(m.id) + '" placeholder="' + esc(lang === 'zh' ? '均分' : 'auto') + '" value="' + esc(String(val ?? '')) + '" /><span class="quota-batch-unit mono">%</span></span>' +
       '</div>';
     }).join('');
     const eqSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5.5H13.5M2.5 10.5H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     box.style.display = 'flex';
     box.innerHTML =
       '<div class="quota-budget-head">' +
-        '<span class="quota-budget-title-wrap"><span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整配额' : 'Batch edit quotas') + '</span><span class="quota-batch-sub">' + esc(lang === 'zh' ? '拖动彩条分隔点或滑块，总计 ≤ 100%' : 'Drag dividers or sliders · total ≤ 100%') + '</span></span>' +
+        '<span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整配额' : 'Batch edit quotas') + '</span>' +
         '<span class="quota-budget-head-right"><span class="quota-budget-pill mono" data-qbar-stat></span></span>' +
       '</div>' +
       '<div class="quota-bar-wrap" data-qbar-wrap>' +
