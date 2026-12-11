@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.59] - 2026-12-10
+
+### Changed
+- **Admin "Quotas & Rules" panel UI refresh** (`packages/server-core/src/ui/markup.mjs`, `packages/server-core/src/ui/styles-base.mjs`, `packages/server-core/src/ui/styles-modals.mjs`, `packages/server-core/src/ui/script-core.mjs`, `packages/server-core/src/ui/script-admin.mjs`, `packages/server-core/src/ui/script-controls.mjs`):
+  - Replaced the two boolean privacy masking dropdowns (`页面邮箱显示` / `页面 IP 显示`) with accessible tactile `role="switch"` toggle rows that update inline masked preview pills (`xy***@gmail.com` / `104.233.*.*`) live.
+  - Reorganized the rules panel into clean grouped sections (**General & Sync** with inline unit suffix, **Over-Quota Policy** 3-card radio selector with keyboard arrow navigation, **Access & Privacy** with 2-way segmented access mode toggle + privacy switches, **Reference Pricing** with embedded expandable editor, and **Advanced** with crisp rotated CSS chevron).
+  - Compacted the top family-rules callout into an expandable 1-line summary bar and added a sticky bottom save bar with unsaved-changes indicator across desktop and mobile viewports (light & dark themes).
+
 ## [0.6.58] - 2026-12-10
 
 ### Added
