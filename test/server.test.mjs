@@ -5349,6 +5349,8 @@ test('admin member quota cap: rejects total pinned quota > 100% on create/edit/r
   assert.ok(html.includes('openBatchQuotaBtn'));
   assert.ok(html.includes('saveBatchQuotaBtn'));
   assert.ok(html.includes('equalBatchQuotaBtn'));
+  assert.ok(html.includes('data-batch-range'));
+  assert.ok(html.includes('data-qbar-handle'));
   assert.ok(html.includes('data-dismiss-int'));
   assert.ok(html.includes('clearManualLock'));
   assert.ok(html.includes('evaluateQuotaDraft'));

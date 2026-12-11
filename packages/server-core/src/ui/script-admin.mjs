@@ -853,6 +853,66 @@ function evaluateQuotaDraft(rawStr, excludeId) {
 
 let batchQuotaOpen = false;
 let batchQuotaDraft = {};
+let batchRangeDragSnap = null;
+let batchBarDragState = null;
+
+function getBatchActiveMembers() {
+  return (adminMembersCache || []).filter((m) => m && m.active);
+}
+
+function getBatchNumericVal(m) {
+  const raw = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
+    ? batchQuotaDraft[m.id]
+    : (m.quota_pct ?? '');
+  const tStr = String(raw ?? '').trim();
+  if (tStr === '') return 0;
+  const n = Number(tStr);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, roundQuota1(n))) : 0;
+}
+
+function distributeQuotaBudget(targets, baseById, budgetPct) {
+  const totalUnits = Math.max(0, Math.round(budgetPct * 10));
+  const out = {};
+  const positives = targets.filter((m) => (baseById[m.id] || 0) > 0);
+  if (positives.length === 0 || totalUnits === 0) {
+    for (const m of targets) out[m.id] = 0;
+    return out;
+  }
+  const baseSum = positives.reduce((acc, m) => acc + (baseById[m.id] || 0), 0);
+  const parts = positives.map((m) => {
+    const exact = ((baseById[m.id] || 0) / baseSum) * totalUnits;
+    const fl = Math.floor(exact);
+    return { id: m.id, fl, frac: exact - fl };
+  });
+  let used = parts.reduce((acc, p) => acc + p.fl, 0);
+  let rem = totalUnits - used;
+  const order = parts.slice().sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < order.length && rem > 0; i++) {
+    order[i].fl += 1;
+    rem -= 1;
+  }
+  for (const m of targets) out[m.id] = 0;
+  for (const p of parts) out[p.id] = roundQuota1(p.fl / 10);
+  return out;
+}
+
+function syncBatchDomInputs(active) {
+  const box = document.getElementById('adminQuotaSummaryBar');
+  if (!box) return;
+  for (const m of active) {
+    const raw = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
+      ? batchQuotaDraft[m.id]
+      : (m.quota_pct ?? '');
+    const inp = box.querySelector('input[data-batch-qid="' + m.id + '"]');
+    if (inp && document.activeElement !== inp) inp.value = String(raw ?? '');
+    const numVal = getBatchNumericVal(m);
+    const rng = box.querySelector('input[data-batch-range="' + m.id + '"]');
+    if (rng) {
+      if (document.activeElement !== rng) rng.value = String(numVal);
+      rng.style.setProperty('--q-pct', Math.max(0, Math.min(100, numVal)) + '%');
+    }
+  }
+}
 
 function evaluateBatchQuotaDraft(activeMembers) {
   let pinnedTotal = 0;
@@ -878,7 +938,7 @@ function evaluateBatchQuotaDraft(activeMembers) {
     }
     const val = n === 0 ? 0 : roundQuota1(n);
     pinnedTotal = roundQuota1(pinnedTotal + val);
-    if (val > 0) segs.push({ name: m.name, color: m.color || 'var(--primary)', pct: val });
+    if (val > 0) segs.push({ id: m.id, name: m.name, color: m.color || 'var(--primary)', pct: val });
     items.push({ id: m.id, quotaPct: val, valid: true });
   }
   return { pinnedTotal, autoCount, hasInvalid, isOver: pinnedTotal > 100, segs, items };
@@ -887,7 +947,7 @@ function evaluateBatchQuotaDraft(activeMembers) {
 function updateBatchQuotaVisuals() {
   const box = document.getElementById('adminQuotaSummaryBar');
   if (!box || !batchQuotaOpen) return;
-  const active = (adminMembersCache || []).filter((m) => m && m.active);
+  const active = getBatchActiveMembers();
   const st = evaluateBatchQuotaDraft(active);
   const rem = roundQuota1(Math.max(0, 100 - st.pinnedTotal));
   const overBy = roundQuota1(Math.max(0, st.pinnedTotal - 100));
@@ -904,11 +964,35 @@ function updateBatchQuotaVisuals() {
           ? (lang === 'zh' ? '已分配 100% / 100% · 剩余可调 0%' : 'Allocated 100% / 100% · 0% left')
           : (lang === 'zh' ? '已指定 ' + st.pinnedTotal + '% / 100% · 剩余可调 ' + rem + '%' : st.pinnedTotal + '% / 100% · ' + rem + '% left');
   }
-  const trackEl = box.querySelector('[data-qbar-track]');
-  if (trackEl) {
-    trackEl.innerHTML = st.segs.map((s) =>
-      '<div class="quota-budget-seg" style="width:' + Math.max(1, roundQuota1(s.pct * scale)) + '%;background:' + esc(s.color) + '" title="' + esc(s.name + ' ' + s.pct + '%') + '"></div>',
-    ).join('');
+  let cum = 0;
+  const showHandles = !st.hasInvalid && !st.isOver;
+  for (let i = 0; i < active.length; i++) {
+    const m = active[i];
+    const it = st.items[i];
+    const val = it && it.valid && it.quotaPct !== null ? it.quotaPct : 0;
+    const segEl = box.querySelector('[data-qbar-seg="' + m.id + '"]');
+    if (segEl) {
+      const w = val > 0 ? roundQuota1(val * scale) : 0;
+      segEl.style.width = w + '%';
+      segEl.title = m.name + ' ' + val + '%';
+    }
+    cum = roundQuota1(cum + val);
+    const handleEl = box.querySelector('[data-qbar-handle="' + i + '"]');
+    if (handleEl) {
+      const isTail = i === active.length - 1;
+      const visible = showHandles && (!isTail || st.pinnedTotal < 100);
+      handleEl.style.display = visible ? 'flex' : 'none';
+      handleEl.style.left = Math.max(0, Math.min(100, cum)) + '%';
+      const nextM = active[i + 1];
+      handleEl.title = nextM
+        ? (lang === 'zh' ? '拖动调整 ' + m.name + ' 与 ' + nextM.name + ' 的份额' : 'Drag to adjust ' + m.name + ' / ' + nextM.name)
+        : (lang === 'zh' ? '拖动调整 ' + m.name + ' 占比' : 'Drag to adjust ' + m.name);
+    }
+    const rng = box.querySelector('input[data-batch-range="' + m.id + '"]');
+    if (rng) {
+      if (document.activeElement !== rng) rng.value = String(val);
+      rng.style.setProperty('--q-pct', Math.max(0, Math.min(100, val)) + '%');
+    }
   }
   const errEl = box.querySelector('[data-batch-err]');
   if (errEl) {
@@ -929,7 +1013,7 @@ function updateBatchQuotaVisuals() {
 function renderAdminQuotaSummaryBar(previewId, previewRaw) {
   const box = document.getElementById('adminQuotaSummaryBar');
   if (!box) return;
-  const active = (adminMembersCache || []).filter((m) => m && m.active);
+  const active = getBatchActiveMembers();
   if (!active.length && (previewRaw === undefined || String(previewRaw).trim() === '')) {
     batchQuotaOpen = false;
     box.style.display = 'none';
@@ -938,13 +1022,24 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
   if (active.length < 2) batchQuotaOpen = false;
 
   if (batchQuotaOpen) {
+    const segsHtml = active.map((m) =>
+      '<div class="quota-budget-seg" data-qbar-seg="' + esc(m.id) + '" style="width:0%;background:' + esc(m.color || 'var(--primary)') + '"></div>',
+    ).join('');
+    const handlesHtml = active.map((m, idx) =>
+      '<button type="button" class="quota-bar-handle" data-qbar-handle="' + idx + '" aria-label="' + esc(m.name) + '"><span class="quota-bar-handle-grip"></span></button>',
+    ).join('');
     const rowsHtml = active.map((m) => {
       const val = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
         ? batchQuotaDraft[m.id]
         : (m.quota_pct ?? '');
+      const numVal = getBatchNumericVal(m);
+      const col = m.color || 'var(--primary)';
       return '<div class="quota-batch-row">' +
-        '<span class="quota-batch-name"><span class="dot" style="width:7px;height:7px;background:' + esc(m.color || 'var(--primary)') + '"></span><span>' + esc(m.name) + '</span></span>' +
-        '<span class="quota-batch-inp-wrap"><input class="mono" type="number" min="0" max="100" step="0.5" data-batch-qid="' + esc(m.id) + '" placeholder="' + esc(lang === 'zh' ? '均分' : 'auto') + '" value="' + esc(String(val ?? '')) + '" /><span class="quota-batch-unit mono">%</span></span>' +
+        '<div class="quota-batch-row-top">' +
+          '<span class="quota-batch-name"><span class="dot" style="width:7px;height:7px;background:' + esc(col) + '"></span><span>' + esc(m.name) + '</span></span>' +
+          '<span class="quota-batch-inp-wrap"><input class="mono" type="number" min="0" max="100" step="0.5" data-batch-qid="' + esc(m.id) + '" placeholder="' + esc(lang === 'zh' ? '均分' : 'auto') + '" value="' + esc(String(val ?? '')) + '" /><span class="quota-batch-unit mono">%</span></span>' +
+        '</div>' +
+        '<input class="quota-batch-range" type="range" min="0" max="100" step="1" data-batch-range="' + esc(m.id) + '" value="' + numVal + '" style="--q-color:' + esc(col) + ';--q-pct:' + numVal + '%" aria-label="' + esc(m.name) + '" />' +
       '</div>';
     }).join('');
     box.style.display = 'flex';
@@ -953,7 +1048,11 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
         '<span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整成员配额' : 'Batch edit member quotas') + '</span>' +
         '<span class="quota-budget-head-right"><span class="quota-budget-stat mono" data-qbar-stat></span></span>' +
       '</div>' +
-      '<div class="quota-budget-track" data-qbar-track></div>' +
+      '<div class="quota-bar-wrap" data-qbar-wrap>' +
+        '<div class="quota-budget-track is-interactive" data-qbar-track>' + segsHtml + '</div>' +
+        '<div class="quota-bar-handles" data-qbar-handles>' + handlesHtml + '</div>' +
+      '</div>' +
+      '<div class="quota-batch-hint">' + esc(lang === 'zh' ? '拖动彩条分隔点或下方滑块即可实时调配（总计自动保持 ≤ 100%）' : 'Drag dividers on the bar or any member slider to rebalance (total stays ≤ 100%)') + '</div>' +
       '<div class="quota-batch-panel">' +
         '<div class="quota-batch-grid">' + rowsHtml + '</div>' +
         '<div class="quota-batch-actions">' +
@@ -1034,19 +1133,168 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
     (legendItems.length ? '<div class="quota-budget-legend">' + legendItems.join('') + '</div>' : '');
 }
 
-document.getElementById('adminQuotaSummaryBar')?.addEventListener('input', (e) => {
+function captureBatchRangeSnap(mid) {
+  const active = getBatchActiveMembers();
+  const baseById = {};
+  const rawById = {};
+  for (const m of active) {
+    baseById[m.id] = getBatchNumericVal(m);
+    rawById[m.id] = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
+      ? batchQuotaDraft[m.id]
+      : (m.quota_pct ?? '');
+  }
+  batchRangeDragSnap = { activeId: mid, baseById, rawById };
+}
+
+function applyBatchRangeValue(mid, nextVal) {
+  const active = getBatchActiveMembers();
+  if (!batchRangeDragSnap || batchRangeDragSnap.activeId !== mid) {
+    captureBatchRangeSnap(mid);
+  }
+  const v = Math.max(0, Math.min(100, roundQuota1(nextVal)));
+  const others = active.filter((m) => m.id !== mid);
+  const baseById = batchRangeDragSnap.baseById;
+  const rawById = batchRangeDragSnap.rawById;
+  const otherBaseSum = roundQuota1(others.reduce((acc, m) => acc + (baseById[m.id] || 0), 0));
+  batchQuotaDraft[mid] = String(v);
+  if (v + otherBaseSum <= 100) {
+    for (const m of others) {
+      batchQuotaDraft[m.id] = String(rawById[m.id] ?? '');
+    }
+  } else {
+    const budget = roundQuota1(Math.max(0, 100 - v));
+    const rebalanced = distributeQuotaBudget(others, baseById, budget);
+    for (const m of others) {
+      const rVal = rebalanced[m.id] || 0;
+      batchQuotaDraft[m.id] = (String(rawById[m.id] ?? '').trim() === '' && rVal === 0) ? '' : String(rVal);
+    }
+  }
+  syncBatchDomInputs(active);
+  updateBatchQuotaVisuals();
+}
+
+function applyBatchBarPosition(handleIdx, targetPct, baseCum) {
+  const active = getBatchActiveMembers();
+  if (!active.length || handleIdx < 0 || handleIdx >= active.length) return;
+  const p = Math.max(0, Math.min(100, Math.round(targetPct)));
+  const cum = baseCum.slice();
+  cum[handleIdx] = p;
+  for (let j = handleIdx - 1; j >= 0; j--) {
+    if (cum[j] > p) cum[j] = p;
+  }
+  for (let j = handleIdx + 1; j < cum.length; j++) {
+    if (cum[j] < p) cum[j] = p;
+  }
+  let prev = 0;
+  for (let i = 0; i < active.length; i++) {
+    const val = roundQuota1(Math.max(0, cum[i] - prev));
+    batchQuotaDraft[active[i].id] = String(val);
+    prev = cum[i];
+  }
+  syncBatchDomInputs(active);
+  updateBatchQuotaVisuals();
+}
+
+const adminQuotaBarEl = document.getElementById('adminQuotaSummaryBar');
+
+adminQuotaBarEl?.addEventListener('pointerdown', (e) => {
+  const rng = e.target.closest('input[data-batch-range]');
+  if (rng) {
+    const mid = rng.getAttribute('data-batch-range');
+    if (mid) captureBatchRangeSnap(mid);
+    return;
+  }
+  const handle = e.target.closest('button[data-qbar-handle]');
+  if (!handle) return;
+  const idx = Number(handle.getAttribute('data-qbar-handle'));
+  const wrap = adminQuotaBarEl.querySelector('[data-qbar-wrap]');
+  const track = adminQuotaBarEl.querySelector('[data-qbar-track]');
+  const active = getBatchActiveMembers();
+  if (!Number.isInteger(idx) || !track || active.length < 2) return;
+  e.preventDefault();
+  const baseCum = [];
+  let run = 0;
+  for (const m of active) {
+    run = roundQuota1(run + getBatchNumericVal(m));
+    baseCum.push(Math.min(100, run));
+  }
+  batchBarDragState = {
+    idx,
+    pointerId: e.pointerId,
+    handle,
+    wrap,
+    track,
+    baseCum,
+  };
+  wrap?.classList.add('is-dragging');
+  handle.classList.add('is-active');
+  try { handle.setPointerCapture(e.pointerId); } catch {}
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!batchBarDragState || e.pointerId !== batchBarDragState.pointerId) return;
+  const rect = batchBarDragState.track.getBoundingClientRect();
+  if (!rect.width) return;
+  const pct = ((e.clientX - rect.left) / rect.width) * 100;
+  applyBatchBarPosition(batchBarDragState.idx, pct, batchBarDragState.baseCum);
+});
+
+function endBatchBarDrag(e) {
+  if (!batchBarDragState) return;
+  if (e && e.pointerId !== undefined && e.pointerId !== batchBarDragState.pointerId) return;
+  batchBarDragState.wrap?.classList.remove('is-dragging');
+  batchBarDragState.handle?.classList.remove('is-active');
+  try { batchBarDragState.handle?.releasePointerCapture(batchBarDragState.pointerId); } catch {}
+  batchBarDragState = null;
+}
+window.addEventListener('pointerup', endBatchBarDrag);
+window.addEventListener('pointercancel', endBatchBarDrag);
+
+adminQuotaBarEl?.addEventListener('keydown', (e) => {
+  const handle = e.target.closest('button[data-qbar-handle]');
+  if (!handle) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const idx = Number(handle.getAttribute('data-qbar-handle'));
+  const active = getBatchActiveMembers();
+  if (!Number.isInteger(idx) || active.length < 2) return;
+  e.preventDefault();
+  const baseCum = [];
+  let run = 0;
+  for (const m of active) {
+    run = roundQuota1(run + getBatchNumericVal(m));
+    baseCum.push(Math.min(100, run));
+  }
+  const delta = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 5 : 1);
+  applyBatchBarPosition(idx, baseCum[idx] + delta, baseCum);
+});
+
+adminQuotaBarEl?.addEventListener('input', (e) => {
+  const rng = e.target.closest('input[data-batch-range]');
+  if (rng) {
+    const mid = rng.getAttribute('data-batch-range');
+    if (mid) applyBatchRangeValue(mid, Number(rng.value));
+    return;
+  }
   const inp = e.target.closest('input[data-batch-qid]');
   if (!inp) return;
   const mid = inp.getAttribute('data-batch-qid');
   if (!mid) return;
+  batchRangeDragSnap = null;
   batchQuotaDraft[mid] = inp.value;
   updateBatchQuotaVisuals();
 });
 
-document.getElementById('adminQuotaSummaryBar')?.addEventListener('click', async (e) => {
+adminQuotaBarEl?.addEventListener('change', (e) => {
+  if (e.target.closest('input[data-batch-range]')) {
+    batchRangeDragSnap = null;
+  }
+});
+
+adminQuotaBarEl?.addEventListener('click', async (e) => {
   if (e.target.closest('#openBatchQuotaBtn')) {
     batchQuotaDraft = {};
-    for (const m of (adminMembersCache || []).filter((x) => x && x.active)) {
+    batchRangeDragSnap = null;
+    for (const m of getBatchActiveMembers()) {
       batchQuotaDraft[m.id] = m.quota_pct !== null && m.quota_pct !== undefined ? String(m.quota_pct) : '';
     }
     batchQuotaOpen = true;
@@ -1056,35 +1304,28 @@ document.getElementById('adminQuotaSummaryBar')?.addEventListener('click', async
   if (e.target.closest('#cancelBatchQuotaBtn')) {
     batchQuotaOpen = false;
     batchQuotaDraft = {};
+    batchRangeDragSnap = null;
     renderAdminQuotaSummaryBar();
     return;
   }
   if (e.target.closest('#equalBatchQuotaBtn')) {
-    const active = (adminMembersCache || []).filter((x) => x && x.active);
-    const nonZero = active.filter((m) => {
-      const cur = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id) ? batchQuotaDraft[m.id] : m.quota_pct;
-      return !(String(cur ?? '').trim() !== '' && Number(cur) === 0);
-    });
-    const targets = nonZero.length > 0 ? nonZero : active;
-    const base = Math.floor((1000 / targets.length)) / 10;
-    let rem = roundQuota1(100 - roundQuota1(base * targets.length));
+    const active = getBatchActiveMembers();
+    if (!active.length) return;
+    batchRangeDragSnap = null;
+    const baseUnits = Math.floor(1000 / active.length);
+    let remUnits = 1000 - baseUnits * active.length;
     for (const m of active) {
-      if (!targets.some((t) => t.id === m.id)) {
-        batchQuotaDraft[m.id] = '0';
-      } else {
-        const extra = rem > 0 ? 0.1 : 0;
-        rem = roundQuota1(Math.max(0, rem - extra));
-        batchQuotaDraft[m.id] = String(roundQuota1(base + extra));
-      }
-      const inp = document.querySelector('#adminQuotaSummaryBar input[data-batch-qid="' + m.id + '"]');
-      if (inp) inp.value = batchQuotaDraft[m.id];
+      const units = baseUnits + (remUnits > 0 ? 1 : 0);
+      if (remUnits > 0) remUnits -= 1;
+      batchQuotaDraft[m.id] = String(roundQuota1(units / 10));
     }
+    syncBatchDomInputs(active);
     updateBatchQuotaVisuals();
     return;
   }
   const saveBtn = e.target.closest('#saveBatchQuotaBtn');
   if (saveBtn) {
-    const active = (adminMembersCache || []).filter((x) => x && x.active);
+    const active = getBatchActiveMembers();
     const st = evaluateBatchQuotaDraft(active);
     if (st.hasInvalid || st.isOver) {
       updateBatchQuotaVisuals();
@@ -1098,6 +1339,7 @@ document.getElementById('adminQuotaSummaryBar')?.addEventListener('click', async
         });
         batchQuotaOpen = false;
         batchQuotaDraft = {};
+        batchRangeDragSnap = null;
         showToast(lang === 'zh' ? '已批量更新全部成员配额' : 'All member quotas updated');
         await loadAdmin();
         await fetchBoard({ silent: true });
