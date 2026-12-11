@@ -1539,6 +1539,18 @@ export const STYLES_BASE = `  :root {
   .callout.warn-box .callout-icon { color: var(--danger); }
   .callout.amber-box .callout-icon { color: var(--warn); }
   .callout-strong { font-weight: 600; color: var(--ink); }
+  .my-banner-text {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.45;
+  }
+  .my-banner-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
 
   /* Row 1: 4 Crisp Cursor KPI Cards */
   .kpi-grid {

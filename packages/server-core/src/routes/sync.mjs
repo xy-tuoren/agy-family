@@ -487,11 +487,12 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
         );
       }
 
+      const maxDb = Number(prevOdo?.max_db_files || 0);
+      const maxSteps = Number(prevOdo?.max_all_time_steps || 0);
+      const prevLastDb = Number(prevOdo?.last_db_files ?? maxDb);
+      const prevLastSteps = Number(prevOdo?.last_all_time_steps ?? maxSteps);
+
       if (prevOdo) {
-        const maxDb = Number(prevOdo.max_db_files || 0);
-        const maxSteps = Number(prevOdo.max_all_time_steps || 0);
-        const prevLastDb = Number(prevOdo.last_db_files ?? maxDb);
-        const prevLastSteps = Number(prevOdo.last_all_time_steps ?? maxSteps);
         const dbDrop = maxDb - dbFiles;
         const stepDrop = maxSteps - allTimeSteps;
         const freshDbDrop = prevLastDb - dbFiles;
@@ -537,8 +538,19 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           const parts = [];
           if (sessEval.vanishedCount > 0) parts.push(`${sessEval.vanishedCount} 个近期活跃会话消失（共 ${sessEval.vanishedSteps} 轮）`);
           if (sessEval.shrunkenCount > 0) parts.push(`${sessEval.shrunkenCount} 个会话步数异常减少（共减少 ${sessEval.shrunkenSteps} 轮）`);
-          sessionWipeSeverity = sessEval.vanishedSteps + sessEval.shrunkenSteps >= 20 || sessEval.vanishedCount >= 2 ? 'high' : 'warn';
-          sessionWipeSummary = `${member.name} 的设备 #${deviceId.slice(-4)} 检测到单会话记录异常：${parts.join('，')}。即使总步数看似不变或增加，单条历史对话删除也会被匿名会话里程表捕获；已上报到服务端的统计不受影响。`;
+          const hasDummyPadding = Boolean(prevOdo && dbFiles > prevLastDb && allTimeSteps > prevLastSteps);
+          const isHighRiskSessionWipe =
+            sessEval.shrunkenCount > 0 ||
+            sessEval.vanishedCount >= 2 ||
+            sessEval.vanishedSteps >= 120 ||
+            (hasDummyPadding && sessEval.vanishedSteps >= 20);
+          if (isHighRiskSessionWipe) {
+            sessionWipeSeverity = 'high';
+            sessionWipeSummary = `${member.name} 的设备 #${deviceId.slice(-4)} 检测到单会话记录异常：${parts.join('，')}。即使总步数看似不变或增加，单条历史对话删除也会被匿名会话里程表捕获；已上报到服务端的统计不受影响。`;
+          } else {
+            sessionWipeSeverity = 'info';
+            sessionWipeSummary = `${member.name} 的设备 #${deviceId.slice(-4)} 移除了 1 个近期对话（共 ${sessEval.vanishedSteps} 轮），通常为侧边栏正常清理；已上报到服务端的统计不受影响。`;
+          }
         }
       }
 
@@ -968,7 +980,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
         fetchFn,
       });
     }
-    if (sessionWipeSummary) {
+    if (sessionWipeSummary && sessionWipeSeverity !== 'info') {
       await sendDedupedAlert({
         db,
         alertKey: `integrity:session-wipe:${member.id}:${deviceId}:${capSnap.dateKey}`,

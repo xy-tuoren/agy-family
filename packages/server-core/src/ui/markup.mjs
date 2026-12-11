@@ -99,6 +99,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
   <!-- Optional Single-Line Reconciliation Notice -->
   <div class="callout" id="reconcileBanner"></div>
   <div class="callout" role="status" id="coverageBanner"></div>
+  <div class="callout" role="status" id="myStatusBanner"></div>
 
   <!-- Row 1: 4 Crisp Cursor Metric Cards -->
   <section class="kpi-grid">

@@ -278,6 +278,15 @@ async function loadAdmin() {
       const lockAdminTag = renderMemberLockTag(lockInfo, { showExempt: true });
       const curLockMode = lockInfo.rawMode || m.lock_mode || 'auto';
       const curLockReason = m.lock_reason || '';
+      const isManualLockedNow = isLockedNow && lockInfo.source === 'manual';
+      const manualLockHintHtml = isManualLockedNow
+        ? '<label class="quota-unlock-check" data-manual-lock-note="' + esc(m.id) + '">' +
+            '<input type="checkbox" data-f="clearManualLock" data-clear-lock-mid="' + esc(m.id) + '" />' +
+            '<span>' + esc(lang === 'zh'
+              ? '当前为手动锁定，仅调高限额不会自动解锁；勾选则在保存时切回自动策略'
+              : 'Currently manually locked — raising quota alone will not unlock; check to restore auto policy on save') + '</span>' +
+          '</label>'
+        : '';
       const lockActionBtn = !isMgr
         ? (isLockedNow
             ? '<button class="btn btn-sm" data-act="unlock" data-id="' + esc(m.id) + '" data-lock-src="' + esc(lockInfo.source || 'manual') + '" data-lock-until="' + esc(String(Number(lockInfo.until) || 0)) + '">' + esc(t('unlockMember')) + '</button>'
@@ -324,6 +333,7 @@ async function loadAdmin() {
             '</div>' +
             '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#0891b2') + '" style="height:34px;padding:3px" /></div>' +
           '</div>' +
+          manualLockHintHtml +
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('lockModeLbl')) + '</label><select data-f="lockMode"><option value="auto"' + (curLockMode === 'auto' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '跟随全局策略（默认）' : 'Follow group policy') + '</option><option value="locked"' + (curLockMode === 'locked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '手动锁定（客户端拦截）' : 'Manual lock (block client)') + '</option><option value="unlocked"' + (curLockMode === 'unlocked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '豁免自动锁（允许继续用）' : 'Exempt from auto-lock') + '</option></select></div>' +
             '<div class="field"><label>' + esc(t('lockReasonLbl')) + '</label><input data-f="lockReason" maxlength="160" placeholder="' + esc(lang === 'zh' ? '如：本周已超额，周日重置后恢复' : 'e.g. Over weekly share until Sunday reset') + '" value="' + esc(curLockReason) + '" /></div>' +
@@ -507,7 +517,8 @@ async function loadAdmin() {
   } else {
     intEl.innerHTML = intEvents.slice(0, 15).map((ev) => {
       const desc = describeIntegrityEvent(ev);
-      return '<div class="log-row"><div style="min-width:0;flex:1"><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(desc.tag) + '</span> ' + esc(desc.summary) +
+      const evCls = ev.severity === 'high' ? 'ntag-over' : ev.severity === 'info' ? 'ntag-gray' : 'ntag-warn';
+      return '<div class="log-row"><div style="min-width:0;flex:1"><span class="ntag ' + evCls + '" title="' + esc(ev.kind) + '">' + esc(desc.tag) + '</span> ' + esc(desc.summary) +
         (desc.explain ? '<div style="font-size:11px;color:var(--body);margin-top:3px;line-height:1.45">' + esc(desc.explain) + '</div>' : '') +
         '<div style="font-size:11px;color:var(--muted);margin-top:3px" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
         '<button class="btn btn-sm btn-danger" style="width:27px;padding:0;flex-shrink:0" data-del-int="' + esc(ev.id) + '" aria-label="Delete">✕</button></div>';
@@ -704,7 +715,25 @@ document.getElementById('shareRibbon').addEventListener('click', (e) => {
   toggleMemberExpand(id);
 });
 
-document.getElementById('memberRows').addEventListener('click', (e) => {
+document.getElementById('memberRows').addEventListener('click', async (e) => {
+  const dismissBtn = e.target.closest('button[data-dismiss-int]');
+  if (dismissBtn) {
+    e.stopPropagation();
+    const evId = dismissBtn.getAttribute('data-dismiss-int');
+    const mid = dismissBtn.getAttribute('data-dismiss-mid');
+    if (!evId) return;
+    await withBtnLoading(dismissBtn, async () => {
+      try {
+        await adminReq('/api/admin/integrity/' + encodeURIComponent(evId), { method: 'DELETE' });
+        showToast(lang === 'zh' ? '已忽略该条审计提示' : 'Audit notice dismissed');
+        await fetchBoard({ silent: true });
+        if (mid && expandedMemberId === mid) await loadMemberDetail(mid, { silent: true });
+      } catch (err) {
+        showToast(err.message || (lang === 'zh' ? '忽略失败' : 'Dismiss failed'), 'err');
+      }
+    });
+    return;
+  }
   const row = e.target.closest('tr.member-row');
   if (!row) return;
   const id = row.getAttribute('data-member-id');
@@ -822,14 +851,122 @@ function evaluateQuotaDraft(rawStr, excludeId) {
   };
 }
 
+let batchQuotaOpen = false;
+let batchQuotaDraft = {};
+
+function evaluateBatchQuotaDraft(activeMembers) {
+  let pinnedTotal = 0;
+  let autoCount = 0;
+  let hasInvalid = false;
+  const segs = [];
+  const items = [];
+  for (const m of activeMembers) {
+    const raw = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
+      ? batchQuotaDraft[m.id]
+      : (m.quota_pct ?? '');
+    const tStr = String(raw ?? '').trim();
+    if (tStr === '') {
+      autoCount += 1;
+      items.push({ id: m.id, quotaPct: null, valid: true });
+      continue;
+    }
+    const n = Number(tStr);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      hasInvalid = true;
+      items.push({ id: m.id, quotaPct: null, valid: false });
+      continue;
+    }
+    const val = n === 0 ? 0 : roundQuota1(n);
+    pinnedTotal = roundQuota1(pinnedTotal + val);
+    if (val > 0) segs.push({ name: m.name, color: m.color || 'var(--primary)', pct: val });
+    items.push({ id: m.id, quotaPct: val, valid: true });
+  }
+  return { pinnedTotal, autoCount, hasInvalid, isOver: pinnedTotal > 100, segs, items };
+}
+
+function updateBatchQuotaVisuals() {
+  const box = document.getElementById('adminQuotaSummaryBar');
+  if (!box || !batchQuotaOpen) return;
+  const active = (adminMembersCache || []).filter((m) => m && m.active);
+  const st = evaluateBatchQuotaDraft(active);
+  const rem = roundQuota1(Math.max(0, 100 - st.pinnedTotal));
+  const overBy = roundQuota1(Math.max(0, st.pinnedTotal - 100));
+  const scale = st.isOver ? 100 / st.pinnedTotal : 1;
+  box.classList.toggle('is-over', st.isOver || st.hasInvalid);
+  const statEl = box.querySelector('[data-qbar-stat]');
+  if (statEl) {
+    statEl.className = 'quota-budget-stat mono ' + (st.isOver || st.hasInvalid ? 'is-over' : rem === 0 ? 'is-full' : '');
+    statEl.textContent = st.hasInvalid
+      ? (lang === 'zh' ? '存在无效配额数值（需 0–100）' : 'Invalid value (0–100)')
+      : st.isOver
+        ? (lang === 'zh' ? '总计 ' + st.pinnedTotal + '% / 100% · 超出 +' + overBy + '%' : 'Total ' + st.pinnedTotal + '% / 100% · over +' + overBy + '%')
+        : rem === 0
+          ? (lang === 'zh' ? '已分配 100% / 100% · 剩余可调 0%' : 'Allocated 100% / 100% · 0% left')
+          : (lang === 'zh' ? '已指定 ' + st.pinnedTotal + '% / 100% · 剩余可调 ' + rem + '%' : st.pinnedTotal + '% / 100% · ' + rem + '% left');
+  }
+  const trackEl = box.querySelector('[data-qbar-track]');
+  if (trackEl) {
+    trackEl.innerHTML = st.segs.map((s) =>
+      '<div class="quota-budget-seg" style="width:' + Math.max(1, roundQuota1(s.pct * scale)) + '%;background:' + esc(s.color) + '" title="' + esc(s.name + ' ' + s.pct + '%') + '"></div>',
+    ).join('');
+  }
+  const errEl = box.querySelector('[data-batch-err]');
+  if (errEl) {
+    errEl.textContent = st.hasInvalid
+      ? (lang === 'zh' ? '配额须为 0–100 之间的数字' : 'Quotas must be 0–100')
+      : st.isOver
+        ? (lang === 'zh' ? '总配额超出 100%（多出 ' + overBy + '%），请调低后再保存' : 'Total exceeds 100% by ' + overBy + '%')
+        : '';
+  }
+  for (const it of st.items) {
+    const inp = box.querySelector('input[data-batch-qid="' + it.id + '"]');
+    if (inp) inp.classList.toggle('is-invalid', !it.valid || st.isOver);
+  }
+  const saveBtn = document.getElementById('saveBatchQuotaBtn');
+  if (saveBtn) saveBtn.disabled = st.hasInvalid || st.isOver;
+}
+
 function renderAdminQuotaSummaryBar(previewId, previewRaw) {
   const box = document.getElementById('adminQuotaSummaryBar');
   if (!box) return;
   const active = (adminMembersCache || []).filter((m) => m && m.active);
   if (!active.length && (previewRaw === undefined || String(previewRaw).trim() === '')) {
+    batchQuotaOpen = false;
     box.style.display = 'none';
     return;
   }
+  if (active.length < 2) batchQuotaOpen = false;
+
+  if (batchQuotaOpen) {
+    const rowsHtml = active.map((m) => {
+      const val = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
+        ? batchQuotaDraft[m.id]
+        : (m.quota_pct ?? '');
+      return '<div class="quota-batch-row">' +
+        '<span class="quota-batch-name"><span class="dot" style="width:7px;height:7px;background:' + esc(m.color || 'var(--primary)') + '"></span><span>' + esc(m.name) + '</span></span>' +
+        '<span class="quota-batch-inp-wrap"><input class="mono" type="number" min="0" max="100" step="0.5" data-batch-qid="' + esc(m.id) + '" placeholder="' + esc(lang === 'zh' ? '均分' : 'auto') + '" value="' + esc(String(val ?? '')) + '" /><span class="quota-batch-unit mono">%</span></span>' +
+      '</div>';
+    }).join('');
+    box.style.display = 'flex';
+    box.innerHTML =
+      '<div class="quota-budget-head">' +
+        '<span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整成员配额' : 'Batch edit member quotas') + '</span>' +
+        '<span class="quota-budget-head-right"><span class="quota-budget-stat mono" data-qbar-stat></span></span>' +
+      '</div>' +
+      '<div class="quota-budget-track" data-qbar-track></div>' +
+      '<div class="quota-batch-panel">' +
+        '<div class="quota-batch-grid">' + rowsHtml + '</div>' +
+        '<div class="quota-batch-actions">' +
+          '<button type="button" class="btn btn-sm btn-primary" id="saveBatchQuotaBtn">' + esc(lang === 'zh' ? '保存全部' : 'Save all') + '</button>' +
+          '<button type="button" class="btn btn-sm" id="equalBatchQuotaBtn">' + esc(lang === 'zh' ? '一键均分' : 'Split evenly') + '</button>' +
+          '<button type="button" class="btn btn-sm" id="cancelBatchQuotaBtn">' + esc(t('cancel')) + '</button>' +
+          '<span data-batch-err style="font-size:11px;color:var(--danger)"></span>' +
+        '</div>' +
+      '</div>';
+    updateBatchQuotaVisuals();
+    return;
+  }
+
   const segs = [];
   let pinnedTotal = 0;
   let autoCount = 0;
@@ -885,14 +1022,92 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
       '</span>',
     );
   }
+  const batchBtnHtml = active.length >= 2
+    ? '<button type="button" class="quota-fill-btn" id="openBatchQuotaBtn">' + esc(lang === 'zh' ? '批量调整' : 'Batch edit') + '</button>'
+    : '';
   box.innerHTML =
     '<div class="quota-budget-head">' +
       '<span class="quota-budget-title">' + esc(lang === 'zh' ? '家庭组配额余量' : 'Family quota budget') + '</span>' +
-      '<span class="quota-budget-stat mono ' + statCls + '">' + esc(statTxt) + '</span>' +
+      '<span class="quota-budget-head-right"><span class="quota-budget-stat mono ' + statCls + '">' + esc(statTxt) + '</span>' + batchBtnHtml + '</span>' +
     '</div>' +
     '<div class="quota-budget-track">' + barsHtml + '</div>' +
     (legendItems.length ? '<div class="quota-budget-legend">' + legendItems.join('') + '</div>' : '');
 }
+
+document.getElementById('adminQuotaSummaryBar')?.addEventListener('input', (e) => {
+  const inp = e.target.closest('input[data-batch-qid]');
+  if (!inp) return;
+  const mid = inp.getAttribute('data-batch-qid');
+  if (!mid) return;
+  batchQuotaDraft[mid] = inp.value;
+  updateBatchQuotaVisuals();
+});
+
+document.getElementById('adminQuotaSummaryBar')?.addEventListener('click', async (e) => {
+  if (e.target.closest('#openBatchQuotaBtn')) {
+    batchQuotaDraft = {};
+    for (const m of (adminMembersCache || []).filter((x) => x && x.active)) {
+      batchQuotaDraft[m.id] = m.quota_pct !== null && m.quota_pct !== undefined ? String(m.quota_pct) : '';
+    }
+    batchQuotaOpen = true;
+    renderAdminQuotaSummaryBar();
+    return;
+  }
+  if (e.target.closest('#cancelBatchQuotaBtn')) {
+    batchQuotaOpen = false;
+    batchQuotaDraft = {};
+    renderAdminQuotaSummaryBar();
+    return;
+  }
+  if (e.target.closest('#equalBatchQuotaBtn')) {
+    const active = (adminMembersCache || []).filter((x) => x && x.active);
+    const nonZero = active.filter((m) => {
+      const cur = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id) ? batchQuotaDraft[m.id] : m.quota_pct;
+      return !(String(cur ?? '').trim() !== '' && Number(cur) === 0);
+    });
+    const targets = nonZero.length > 0 ? nonZero : active;
+    const base = Math.floor((1000 / targets.length)) / 10;
+    let rem = roundQuota1(100 - roundQuota1(base * targets.length));
+    for (const m of active) {
+      if (!targets.some((t) => t.id === m.id)) {
+        batchQuotaDraft[m.id] = '0';
+      } else {
+        const extra = rem > 0 ? 0.1 : 0;
+        rem = roundQuota1(Math.max(0, rem - extra));
+        batchQuotaDraft[m.id] = String(roundQuota1(base + extra));
+      }
+      const inp = document.querySelector('#adminQuotaSummaryBar input[data-batch-qid="' + m.id + '"]');
+      if (inp) inp.value = batchQuotaDraft[m.id];
+    }
+    updateBatchQuotaVisuals();
+    return;
+  }
+  const saveBtn = e.target.closest('#saveBatchQuotaBtn');
+  if (saveBtn) {
+    const active = (adminMembersCache || []).filter((x) => x && x.active);
+    const st = evaluateBatchQuotaDraft(active);
+    if (st.hasInvalid || st.isOver) {
+      updateBatchQuotaVisuals();
+      return;
+    }
+    await withBtnLoading(saveBtn, async () => {
+      try {
+        await adminReq('/api/admin/members/quotas', {
+          method: 'PUT',
+          body: JSON.stringify({ items: st.items.map((x) => ({ id: x.id, quotaPct: x.quotaPct })) }),
+        });
+        batchQuotaOpen = false;
+        batchQuotaDraft = {};
+        showToast(lang === 'zh' ? '已批量更新全部成员配额' : 'All member quotas updated');
+        await loadAdmin();
+        await fetchBoard({ silent: true });
+      } catch (err) {
+        const errEl = document.querySelector('#adminQuotaSummaryBar [data-batch-err]');
+        if (errEl) errEl.textContent = err.message;
+      }
+    });
+  }
+});
 
 function syncNewMemberQuotaHint() {
   const input = document.getElementById('newQuotaPct');
@@ -963,6 +1178,23 @@ document.getElementById('newQuotaMaxBtn')?.addEventListener('click', () => {
   inp.focus();
 });
 
+document.getElementById('adminMemberList').addEventListener('change', (e) => {
+  const chk = e.target.closest('input[data-clear-lock-mid]');
+  if (chk) {
+    const mid = chk.getAttribute('data-clear-lock-mid');
+    const form = document.getElementById('edit-form-' + mid);
+    const sel = form?.querySelector('select[data-f="lockMode"]');
+    if (sel) sel.value = chk.checked ? 'auto' : 'locked';
+    return;
+  }
+  const sel = e.target.closest('select[data-f="lockMode"]');
+  if (sel) {
+    const form = sel.closest('.member-edit-form');
+    const chk2 = form?.querySelector('input[data-f="clearManualLock"]');
+    if (chk2) chk2.checked = sel.value === 'auto';
+  }
+});
+
 document.getElementById('adminMemberList').addEventListener('input', (e) => {
   const inp = e.target.closest('input[data-quota-mid]');
   if (!inp) return;
@@ -1018,13 +1250,19 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
     }
     const numOrNull = (f) => { const v = val(f).trim(); return v === '' ? null : Number(v); };
     const emailInput = val('email').trim();
+    const clearManualChk = form.querySelector('input[data-f="clearManualLock"]');
+    const restoreAutoFromManual = Boolean(clearManualChk && clearManualChk.checked);
+    const selLockMode = val('lockMode');
+    const effectiveLockMode = restoreAutoFromManual && selLockMode === 'locked' ? 'auto' : selLockMode;
+    const clearingManualLock = restoreAutoFromManual && effectiveLockMode === 'auto';
     const patchBody = {
       name: val('name').trim(),
       role: val('role'),
       color: val('color'),
       quotaPct: numOrNull('quotaPct'),
-      lockMode: val('lockMode'),
-      lockReason: val('lockReason').trim(),
+      lockMode: effectiveLockMode,
+      lockReason: clearingManualLock ? '' : val('lockReason').trim(),
+      ...(clearingManualLock ? { lockUntil: null } : {}),
     };
     if (emailInput !== '') patchBody.email = emailInput;
     await withBtnLoading(btn, async () => {

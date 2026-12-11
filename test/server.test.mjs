@@ -5191,7 +5191,12 @@ test('provisional auto-lock & board visibility: substantial usage locks even whe
 
 test('admin member quota cap: rejects total pinned quota > 100% on create/edit/resume and renders live remaining budget UI', async () => {
   const db = createSqliteAdapter(':memory:');
-  const app = createApp({ db, adminKey: 'cap100-key', publicBaseUrl: 'https://cap100.example.com' });
+  const webhookCalls = [];
+  const fetchFn = async (url, init) => {
+    webhookCalls.push({ url, body: init?.body });
+    return new Response('ok', { status: 200 });
+  };
+  const app = createApp({ db, adminKey: 'cap100-key', publicBaseUrl: 'https://cap100.example.com', fetchFn });
   const ah = { 'X-Admin-Key': 'cap100-key' };
   const req = (path, { method = 'GET', headers = {}, body } = {}) =>
     app(
@@ -5248,11 +5253,104 @@ test('admin member quota cap: rejects total pinned quota > 100% on create/edit/r
   const resumeOk = await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { active: true, quotaPct: 10 } });
   assert.equal(resumeOk.status, 200);
 
-  // 8. Dashboard HTML includes live quota budget bar, hint elements, and valid inline JS
+  // 8. Atomic batch quota swap (PUT /api/admin/members/quotas): swap 50+50 -> 40+60 in one request, reject >100% without partial writes
+  assert.equal((await req(`/api/admin/members/${xy.member.id}`, { method: 'PATCH', headers: ah, body: { quotaPct: 50 } })).status, 200);
+  assert.equal((await req(`/api/admin/members/${lkj.member.id}`, { method: 'PATCH', headers: ah, body: { quotaPct: 0 } })).status, 200);
+  // Make xy=50, lkj=50, bob=0 so pinned sum is 100%
+  const batchSetup = await req('/api/admin/members/quotas', {
+    method: 'PUT',
+    headers: ah,
+    body: { items: [{ id: xy.member.id, quotaPct: 50 }, { id: lkj.member.id, quotaPct: 50 }] },
+  });
+  assert.equal(batchSetup.status, 400, 'Should reject because bob still holds 40% (50+50+40=140)');
+
+  const ovMembers = (await (await req('/api/admin/overview', { headers: ah })).json()).members;
+  const bobRow = ovMembers.find((m) => m.name === 'bob');
+  const batchSwapOk = await req('/api/admin/members/quotas', {
+    method: 'PUT',
+    headers: ah,
+    body: {
+      items: [
+        { id: xy.member.id, quotaPct: 40 },
+        { id: lkj.member.id, quotaPct: 60 },
+        { id: bobRow.id, quotaPct: 0 },
+      ],
+    },
+  });
+  assert.equal(batchSwapOk.status, 200);
+  assert.equal((await batchSwapOk.json()).pinnedSum, 100);
+
+  // Batch exceeding 100% is rejected cleanly without mutating saved values
+  const batchOver = await req('/api/admin/members/quotas', {
+    method: 'PUT',
+    headers: ah,
+    body: { items: [{ id: xy.member.id, quotaPct: 45 }, { id: lkj.member.id, quotaPct: 60 }] },
+  });
+  assert.equal(batchOver.status, 400);
+  const ovAfterReject = (await (await req('/api/admin/overview', { headers: ah })).json()).members;
+  assert.equal(ovAfterReject.find((m) => m.id === xy.member.id).quota_pct, 40);
+
+  // 9. Single-chat sidebar deletion (1 chat <120 steps without dummy-chat padding) records calm 'info' severity
+  //    without incrementing red integrityFlags7d on board or spamming webhook alerts, and can be dismissed inline
+  await req('/api/admin/settings', {
+    method: 'PUT',
+    headers: ah,
+    body: { webhookUrl: 'https://hooks.example.com/family' },
+  });
+  webhookCalls.length = 0;
+  const now2 = Date.UTC(2026, 11, 10, 15, 0, 0);
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'lkj_clean_dev',
+      odometer: { dbFiles: 3, allTimeSteps: 100, allTimeTokens: 500_000 },
+      sessionWatermarks: [
+        { id: 'aaaa1111bbbb', steps: 38, tokens: 200_000, lastTsMs: now2 - 3_600_000 },
+        { id: 'cccc2222dddd', steps: 62, tokens: 300_000, lastTsMs: now2 },
+      ],
+      buckets: [],
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'lkj_clean_dev',
+      odometer: { dbFiles: 3, allTimeSteps: 105, allTimeTokens: 520_000 },
+      sessionWatermarks: [
+        { id: 'cccc2222dddd', steps: 67, tokens: 320_000, lastTsMs: now2 + 60_000 },
+      ],
+      buckets: [],
+    },
+  });
+  const ovClean = await (await req('/api/admin/overview', { headers: ah })).json();
+  const cleanSessEv = ovClean.integrityEvents.find((e) => e.kind === 'session.wipe' && e.member_id === lkj.member.id);
+  assert.ok(cleanSessEv, 'Single-chat deletion is still logged in admin audit');
+  assert.equal(cleanSessEv.severity, 'info', 'Single-chat sidebar cleanup should be info severity, not high');
+  assert.equal(webhookCalls.length, 0, 'info-severity single-chat cleanup must not fire webhook alert');
+  const boardClean = await (await req('/api/board?period=today')).json();
+  assert.equal(boardClean.summary.integrityFlags7d, 0, 'board summary integrityFlags7d excludes info severity');
+  assert.equal(boardClean.members.find((m) => m.id === lkj.member.id).integrityFlags7d, 0, 'info-severity events must not trigger red Risk badge');
+  const detailBeforeDismiss = await (await req(`/api/board/member/${lkj.member.id}?period=today`)).json();
+  assert.equal(detailBeforeDismiss.recentIntegrityEvents.length, 1);
+  assert.equal(detailBeforeDismiss.recentIntegrityEvents[0].severity, 'info');
+  const dismissRes = await req(`/api/admin/integrity/${cleanSessEv.id}`, { method: 'DELETE', headers: ah });
+  assert.equal(dismissRes.status, 200);
+  const detailAfterDismiss = await (await req(`/api/board/member/${lkj.member.id}?period=today`)).json();
+  assert.equal(detailAfterDismiss.recentIntegrityEvents.length, 0);
+
+  // 10. Dashboard HTML includes live quota budget bar, batch editor, manual-lock checkbox, personal banner, inline dismiss & valid JS
   const html = renderDashboardHtml({ boardTitle: 'Quota Cap Test' });
   assert.ok(html.includes('id="adminQuotaSummaryBar"'));
   assert.ok(html.includes('id="newQuotaLiveHint"'));
   assert.ok(html.includes('id="newQuotaMaxBtn"'));
+  assert.ok(html.includes('id="myStatusBanner"'));
+  assert.ok(html.includes('openBatchQuotaBtn'));
+  assert.ok(html.includes('saveBatchQuotaBtn'));
+  assert.ok(html.includes('equalBatchQuotaBtn'));
+  assert.ok(html.includes('data-dismiss-int'));
+  assert.ok(html.includes('clearManualLock'));
   assert.ok(html.includes('evaluateQuotaDraft'));
   assert.ok(html.includes('renderAdminQuotaSummaryBar'));
   for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {

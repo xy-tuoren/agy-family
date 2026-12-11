@@ -365,6 +365,55 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     });
   }
 
+  if (request.method === 'PUT' && path === '/api/admin/members/quotas') {
+    const body = await readJsonBody(request);
+    const items = Array.isArray(body?.items) ? body.items : null;
+    if (!items || items.length === 0 || items.length > MAX_FAMILY_MEMBERS * 2) {
+      return adminJsonRes({ error: '请提供有效的成员配额列表。' }, 400);
+    }
+    const existingRows = await db.all('SELECT id, quota_pct, active FROM members');
+    const byId = new Map((existingRows || []).map((r) => [r.id, r]));
+    const updates = new Map();
+    for (const item of items) {
+      const mid = String(item?.id || '').trim();
+      if (!mid || !byId.has(mid)) {
+        return adminJsonRes({ error: `未找到成员：${mid || '(empty)'}` }, 404);
+      }
+      const parsed = validateQuotaPctInput(item.quotaPct);
+      if (parsed.error) {
+        return adminJsonRes({ error: parsed.error }, 400);
+      }
+      updates.set(mid, parsed.provided ? parsed.value : null);
+    }
+    let totalPinned = 0;
+    for (const r of existingRows || []) {
+      if (!r.active) continue;
+      const nextQ = updates.has(r.id) ? updates.get(r.id) : r.quota_pct;
+      if (nextQ !== null && nextQ !== undefined && nextQ !== '') {
+        const n = Number(nextQ);
+        if (Number.isFinite(n) && n >= 0) totalPinned += n;
+      }
+    }
+    totalPinned = roundQuota1(totalPinned);
+    if (totalPinned > 100) {
+      const overBy = roundQuota1(totalPinned - 100);
+      return adminJsonRes(
+        {
+          error: `成员配额总计不能超过 100%（本次调整后总计 ${totalPinned}%，超出 ${overBy}%）。`,
+          pinnedSum: totalPinned,
+          overBy,
+        },
+        400,
+      );
+    }
+    const stmts = Array.from(updates.entries()).map(([mid, q]) => ({
+      sql: 'UPDATE members SET quota_pct = ? WHERE id = ?',
+      params: [q, mid],
+    }));
+    if (stmts.length) await runBatchedWrites(db, stmts);
+    return adminJsonRes({ ok: true, updated: stmts.length, pinnedSum: totalPinned });
+  }
+
   const memberMatch = path.match(/^\/api\/admin\/members\/([^/]+)$/);
   if (memberMatch) {
     const id = safeDecodeURIComponent(memberMatch[1]);

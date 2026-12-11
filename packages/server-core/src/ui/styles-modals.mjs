@@ -764,6 +764,10 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     background: var(--warn-bg);
     border-color: color-mix(in srgb, var(--warn) 32%, var(--hairline));
   }
+  .detail-audit-box.is-info {
+    background: var(--canvas-soft);
+    border-color: var(--hairline);
+  }
   .detail-audit-head {
     display: flex;
     align-items: center;
@@ -777,17 +781,41 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .detail-audit-box.is-warn .detail-audit-head {
     color: var(--warn);
   }
+  .detail-audit-box.is-info .detail-audit-head {
+    color: var(--body);
+  }
   .detail-audit-head span:first-child {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+  }
+  .detail-audit-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-shrink: 0;
   }
   .detail-audit-time {
     font-size: 10.5px;
     font-weight: 400;
     color: var(--muted);
     flex-shrink: 0;
-    margin-left: auto;
+  }
+  .detail-audit-dismiss {
+    border: 1px solid var(--hairline);
+    background: var(--surface-card);
+    color: var(--muted);
+    border-radius: var(--r-xs);
+    padding: 0 6px;
+    font-size: 10px;
+    line-height: 1.55;
+    cursor: pointer;
+    transition: color .12s ease, border-color .12s ease;
+  }
+  .detail-audit-dismiss:hover {
+    color: var(--ink);
+    border-color: var(--hairline-strong);
   }
   .detail-audit-body {
     margin-top: 4px;
@@ -807,6 +835,9 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   }
   .detail-audit-box.is-warn .detail-audit-explain {
     border-top-color: color-mix(in srgb, var(--warn) 26%, var(--hairline));
+  }
+  .detail-audit-box.is-info .detail-audit-explain {
+    border-top-color: var(--hairline);
   }
   .detail-foot-meta {
     padding-top: 5px;
@@ -1371,6 +1402,102 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .field input.is-invalid {
     border-color: var(--danger);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+  .quota-budget-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .quota-batch-panel {
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .quota-batch-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+  .quota-batch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: var(--r-sm);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    min-width: 0;
+  }
+  .quota-batch-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ink);
+    min-width: 0;
+    word-break: break-word;
+  }
+  .quota-batch-inp-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .quota-batch-inp-wrap input {
+    width: 66px;
+    padding: 3px 6px;
+    font-size: 11.5px;
+    text-align: right;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--hairline);
+    background: var(--canvas-soft);
+    color: var(--ink);
+  }
+  .quota-batch-inp-wrap input.is-invalid {
+    border-color: var(--danger);
+  }
+  .quota-batch-unit {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .quota-batch-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .quota-unlock-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding: 7px 10px;
+    border-radius: var(--r-sm);
+    background: var(--warn-bg);
+    border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--hairline));
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .quota-unlock-check input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+    flex-shrink: 0;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+  @media (max-width: 640px) {
+    .quota-batch-grid { grid-template-columns: 1fr; }
   }
   .log-list { display: flex; flex-direction: column; gap: 6px; }
   .log-row {

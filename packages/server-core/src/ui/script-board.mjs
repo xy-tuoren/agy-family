@@ -241,14 +241,23 @@ function describeIntegrityEvent(ev) {
       fallbackZh: '该设备客户端版本比之前上报的版本更旧，可能是手动降级或使用了修改版客户端。',
       fallbackEn: 'Device reverted to an older client version than previously observed.',
     },
-    'session.wipe': {
-      tagZh: '单会话删改',
-      tagEn: 'Session wiped',
-      titleZh: '单个历史会话消失或步数骤减',
-      titleEn: 'Individual conversation wiped or shrank',
-      fallbackZh: '匿名会话里程表检测到近期活跃的历史对话被删除或步数大幅减少（即使总步数持平或增加也会被捕获）。已上报到服务端的历史统计不受影响。',
-      fallbackEn: 'Per-conversation anonymous odometer detected a vanished or shrunken active conversation. Server totals remain intact.',
-    },
+    'session.wipe': ev?.severity === 'info'
+      ? {
+          tagZh: '常规删会话',
+          tagEn: 'Chat removed',
+          titleZh: '近期对话已移除',
+          titleEn: 'Chat removed',
+          fallbackZh: '检测到 1 条近期对话从本地移除，通常为侧边栏正常清理。已上报到服务端的统计不受影响。',
+          fallbackEn: 'One recent conversation was removed locally (typical sidebar cleanup). Server totals remain intact.',
+        }
+      : {
+          tagZh: '单会话删改',
+          tagEn: 'Session wiped',
+          titleZh: '单个历史会话消失或步数骤减',
+          titleEn: 'Individual conversation wiped or shrank',
+          fallbackZh: '匿名会话里程表检测到近期活跃的历史对话被删除或步数大幅减少（即使总步数持平或增加也会被捕获）。已上报到服务端的历史统计不受影响。',
+          fallbackEn: 'Per-conversation anonymous odometer detected a vanished or shrunken active conversation. Server totals remain intact.',
+        },
     'version.blocked': {
       tagZh: '版本被拦截',
       tagEn: 'Version blocked',
@@ -690,12 +699,20 @@ async function loadMemberDetail(memberId, opts) {
     card3MetaParts.push(Math.max(d.deviceCount || 0, d.versionReports?.length || 0) + (lang === 'zh' ? ' 台设备' : ' dev'));
     const card3Meta = '<span class="detail-col-meta mono">' + esc(card3MetaParts.join(' · ')) + '</span>';
 
-    const auditEv = (d.recentIntegrityEvents || [])[0] || null;
+    const auditList = d.recentIntegrityEvents || [];
+    const auditEv = auditList.find((ev) => ev && ev.severity !== 'info') || auditList[0] || null;
     const shieldSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.8L13.2 4V7.8C13.2 11 10.9 13.4 8 14.3C5.1 13.4 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.4V8.5M8 10.8H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     const auditDesc = auditEv ? describeIntegrityEvent(auditEv) : null;
+    const auditToneCls = auditEv
+      ? (auditEv.severity === 'high' ? '' : auditEv.severity === 'info' ? ' is-info' : ' is-warn')
+      : '';
+    const auditTitle = auditDesc ? auditDesc.title : '';
+    const auditDismissBtn = auditEv && hasAdminAuth()
+      ? '<button type="button" class="detail-audit-dismiss" data-dismiss-int="' + esc(auditEv.id) + '" data-dismiss-mid="' + esc(memberId) + '">' + esc(lang === 'zh' ? '忽略' : 'Dismiss') + '</button>'
+      : '';
     const card3Audit = auditEv && auditDesc
-      ? '<div class="detail-audit-box' + (auditEv.severity === 'high' ? '' : ' is-warn') + '">' +
-          '<div class="detail-audit-head"><span>' + shieldSvg + esc(auditDesc.title) + '</span><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span></div>' +
+      ? '<div class="detail-audit-box' + auditToneCls + '">' +
+          '<div class="detail-audit-head"><span>' + shieldSvg + esc(auditTitle) + '</span><span class="detail-audit-right"><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span>' + auditDismissBtn + '</span></div>' +
           '<div class="detail-audit-body">' + esc(auditDesc.summary) + '</div>' +
           (auditDesc.explain ? '<div class="detail-audit-explain">' + esc(auditDesc.explain) + '</div>' : '') +
         '</div>'
@@ -1175,7 +1192,7 @@ function renderMemberRows(d) {
       : '';
 
     const meterBoxInner = hasDualPools
-      ? '<div class="meter-pool-head"><span>' + esc(m.quotaProvisional ? (lang === 'zh' ? '估算' : 'Est.') : (lang === 'zh' ? '周池' : 'Weekly')) + '</span><span class="mono">' + esc((lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + quotaSuffix) + '</span></div>' +
+      ? '<div class="meter-pool-head"><span>' + esc(lang === 'zh' ? '周池' : 'Weekly') + '</span><span class="mono">' + esc((lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + quotaSuffix) + '</span></div>' +
         '<div class="meter-pools">' + renderSubPoolBar('Gemini', gPool) + renderSubPoolBar('Claude', tpPool) + '</div>'
       : '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
         (qStatus === 'pending' ? '' : '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>');
@@ -1241,6 +1258,78 @@ function renderBoard(d) {
   coverageBanner.className = unattributedWindows.length ? 'callout show amber-box' : 'callout';
   coverageBanner.textContent = unattributedWindows.length ? (lang === 'zh' ? '家庭额度待核对　' : 'Family quota pending reconciliation · ') +
     unattributedWindows.map((w) => formatPendingWindow(w, lang)).join(' / ') : '';
+
+  const myBanner = document.getElementById('myStatusBanner');
+  if (myBanner) {
+    const me = myMemberId ? (d.members || []).find((m) => m.id === myMemberId) : null;
+    if (!me) {
+      myBanner.className = 'callout';
+      myBanner.innerHTML = '';
+    } else {
+      const meLock = me.lock || null;
+      const lockIco = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+      const infoIco = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.2V8.5M8 10.9H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+      const meCd = meLock?.until && Number(meLock.until) > Date.now()
+        ? fmtResetCountdown(Number(meLock.until) - Date.now())
+        : '';
+      const resetNote = meCd
+        ? (lang === 'zh' ? ' · 预计 ' + meCd + ' 后自动恢复' : ' · resets in ' + meCd)
+        : '';
+      let bCls = 'callout';
+      let bHtml = '';
+      if (meLock?.locked) {
+        const scoped = Array.isArray(meLock.lockedPools) && meLock.lockedPools.length === 1 ? meLock.lockedPools[0] : '';
+        bCls = 'callout show warn-box';
+        if (meLock.source === 'manual') {
+          const reasonTxt = meLock.reason ? (lang === 'zh' ? '（' + meLock.reason + '）' : ' (' + meLock.reason + ')') : '';
+          bHtml = lockIco + '<span class="my-banner-text"><span class="callout-strong">' + esc(me.name) + '</span> ' +
+            esc(lang === 'zh'
+              ? '当前已被管理员手动锁定' + reasonTxt + resetNote + '。切换非家庭组个人 Google 账号可正常使用，或联系管理员解锁。'
+              : 'is manually locked by the family manager' + reasonTxt + resetNote + '. Switch to a personal Google account to continue or ask the manager to unlock.') + '</span>';
+        } else if (scoped === 'gemini' || scoped === 'thirdParty') {
+          const lockedFam = scoped === 'thirdParty' ? 'Claude' : 'Gemini';
+          const altFam = scoped === 'thirdParty' ? 'Gemini' : 'Claude';
+          const pObj = scoped === 'thirdParty' ? me.subscriptionUsage?.thirdParty : me.subscriptionUsage?.gemini;
+          const pctDetail = pObj && pObj.memberPoolPct != null
+            ? (lang === 'zh' ? '（已用总池 ' + pObj.memberPoolPct + '% / 限额 ' + me.quotaPct + '%）' : ' (' + pObj.memberPoolPct + '% / ' + me.quotaPct + '% limit)')
+            : '';
+          bHtml = lockIco + '<span class="my-banner-text"><span class="callout-strong">' +
+            esc(lang === 'zh' ? '你的 ' + lockedFam + ' 周限额已超额' + pctDetail : 'Your ' + lockedFam + ' weekly quota is over limit' + pctDetail) + '</span>' +
+            esc(lang === 'zh'
+              ? '，已自动暂停 ' + lockedFam + ' 模型' + resetNote + '。当前 ' + altFam + ' 池仍有额度，显式切换 ' + altFam + ' 模型或切个人号可继续使用。'
+              : ' — ' + lockedFam + ' models are paused' + resetNote + '. Switch to ' + altFam + ' or a personal account to continue.') + '</span>';
+        } else {
+          bHtml = lockIco + '<span class="my-banner-text"><span class="callout-strong">' +
+            esc(lang === 'zh' ? '你的本轮家庭组配额已超限，客户端已自动暂停' : 'Your family quota is over limit and client access is paused') + '</span>' +
+            esc(lang === 'zh'
+              ? resetNote + '。切换到自己的非家庭组 Google 账号可继续使用，或联系管理员调整限额。'
+              : resetNote + '. Switch to a personal Google account to continue or contact your family manager.') + '</span>';
+        }
+      } else if (me.updateDeviceCount > 0) {
+        const minVerTxt = d.rules?.minClientVersion ? ' v' + d.rules.minClientVersion : '';
+        bCls = 'callout show amber-box';
+        bHtml = infoIco + '<span class="my-banner-text"><span class="callout-strong">' +
+          esc(lang === 'zh' ? '你的客户端版本低于家庭组最低要求' + minVerTxt : 'Your client is below the minimum required version' + minVerTxt) + '</span>' +
+          esc(lang === 'zh' ? '，同步已暂停，请先更新客户端以恢复正常使用。' : ' — sync is paused until you update.') + '</span>' +
+          '<span class="my-banner-actions"><button type="button" class="btn btn-sm" data-recovery-copy="agy-family update && agy-family sync">' + esc(lang === 'zh' ? '复制更新命令' : 'Copy update cmd') + '</button></span>';
+      } else if (meLock?.deferred) {
+        const pendShort = formatPendingMembersShort(meLock.pendingMembers, 2);
+        bCls = 'callout show amber-box';
+        bHtml = infoIco + '<span class="my-banner-text"><span class="callout-strong">' +
+          esc(lang === 'zh' ? '你的本轮估算用量已超限（暂缓自动锁）' : 'Your estimated usage is over limit (auto-lock held)') + '</span>' +
+          esc(lang === 'zh'
+            ? '，因已上报消耗较少暂未锁定' + (pendShort ? '（待 ' + pendShort + ' 同步核实）' : '') + '，建议留意用量。'
+            : ' while awaiting ' + (pendShort || 'peer') + ' sync.') + '</span>';
+      } else if (me.quotaStatus === 'over') {
+        bCls = 'callout show amber-box';
+        bHtml = infoIco + '<span class="my-banner-text"><span class="callout-strong">' +
+          esc(lang === 'zh' ? '你的本轮用量已超出约定份额（' + me.quotaPct + '%）' : 'Your usage is over your agreed share (' + me.quotaPct + '%)') + '</span>' +
+          esc(lang === 'zh' ? '，建议错峰或节流以照顾家庭组共享额度。' : ' — consider pacing usage to leave room for the family pool.') + '</span>';
+      }
+      myBanner.className = bCls;
+      myBanner.innerHTML = bHtml;
+    }
+  }
 
   if (d.rules && Number.isFinite(Number(d.rules.timezoneOffsetMin))) {
     boardTzOffsetMin = Number(d.rules.timezoneOffsetMin);
@@ -1419,15 +1508,19 @@ function renderBoard(d) {
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
   const hasOffline = (d.members || []).some((m) => !m.online && !(Number(m.quotaPct) === 0 && !m.isAutoQuota && !m.lastSeenAt));
-  const covPendingShort = weeklyCoveragePending && Array.isArray(weeklyCoveragePending.uncoveredMembers)
-    ? formatPendingMembersShort(weeklyCoveragePending.uncoveredMembers, 2)
+  const covPendingFull = weeklyCoveragePending && Array.isArray(weeklyCoveragePending.uncoveredMembers)
+    ? weeklyCoveragePending.uncoveredMembers.filter(Boolean).join(lang === 'zh' ? '、' : ', ')
     : '';
   const covNote = weeklyCoveragePending
     ? (lang === 'zh'
-        ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对' + (covPendingShort ? '（待 ' + covPendingShort + ' 同步）' : '最新观测')
-        : ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' synced' + (covPendingShort ? ' (awaiting ' + covPendingShort + ')' : ''))
+        ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对'
+        : ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' synced')
     : '';
-  document.getElementById('kpiQuotaSub').textContent = isSubMode
+  const kpiQuotaSubEl = document.getElementById('kpiQuotaSub');
+  kpiQuotaSubEl.title = covPendingFull
+    ? (lang === 'zh' ? '待 ' + covPendingFull + ' 同步最新观测' : 'Awaiting sync from ' + covPendingFull)
+    : '';
+  kpiQuotaSubEl.textContent = isSubMode
     ? (hasCustomQuota
         ? (lang === 'zh' ? '按同模型池上报用量估算个人份额' : 'Estimates use reported usage in each pool')
         : (lang === 'zh' ? '按主号周额度自动均分 · ' + equalShareLbl + '/人' : 'Master weekly quota · ' + equalShareLbl + ' each')) +

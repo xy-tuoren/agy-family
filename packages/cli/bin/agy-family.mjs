@@ -535,6 +535,7 @@ async function runHookCommand(eventArg) {
       } catch {}
 
       const statusLinePushIntervalMs = Math.max(15_000, resolveSyncIntervalSeconds({ home }) * 1000);
+      const idleCoverageHeartbeatMs = Math.max(10 * 60_000, statusLinePushIntervalMs);
       if (capturedRes.matchedMaster) {
         try {
           const throttlePath = join(configBaseDir(home), 'last-master-push.json');
@@ -550,34 +551,43 @@ async function runHookCommand(eventArg) {
             child.unref();
           }
         } catch {}
-      } else if (capturedRes.captured) {
-        // Collaborative family quota sync: verified members passively help keep the shared family pool up to date!
-        try {
-          const clientCfg = readJsonSafe(clientConfigPath(home));
-          const expectedHash = String(clientCfg?.expectedEmailHash || '').trim().toLowerCase();
-          const capturedHash = String(capturedRes.emailHash || '').trim().toLowerCase();
-          const memberMatches = Boolean(
-            clientCfg?.url &&
-              clientCfg?.token &&
+      }
+      // Keep enrolled devices' coverage timestamp (`usageThroughAt`) fresh even while idle
+      // (including the family manager when also joined as a member, so active laptops don't stall reconciliation).
+      try {
+        const clientCfg = readJsonSafe(clientConfigPath(home));
+        const expectedHash = String(clientCfg?.expectedEmailHash || '').trim().toLowerCase();
+        const capturedHash = String(capturedRes.emailHash || '').trim().toLowerCase();
+        const memberMatches = Boolean(
+          clientCfg?.url &&
+            clientCfg?.token &&
+            (!expectedHash || !capturedHash || capturedHash === expectedHash),
+        );
+        if (memberMatches) {
+          const hasFreshMemberQuota = Boolean(
+            capturedRes.captured &&
+              !capturedRes.matchedMaster &&
               (!expectedHash || (capturedHash && capturedHash === expectedHash)),
           );
-          if (memberMatches) {
-            const throttlePath = join(configBaseDir(home), 'last-member-quota-push.json');
-            const prev = readJsonSafe(throttlePath);
-            const now = Date.now();
-            if (!prev?.ts || now - Number(prev.ts) >= statusLinePushIntervalMs) {
-              writePrivateJson(throttlePath, { ts: now });
-              const child = spawn(process.execPath, [THIS_CLI_PATH, 'sync', '--quiet', '--no-probe'], {
-                detached: true,
-                stdio: 'ignore',
-                windowsHide: true,
-                env: { ...process.env, AGY_FAMILY_SYNC_CLAIMED: '1' },
-              });
-              child.unref();
-            }
+          const throttlePath = join(
+            configBaseDir(home),
+            hasFreshMemberQuota ? 'last-member-quota-push.json' : 'last-idle-coverage-push.json',
+          );
+          const minGapMs = hasFreshMemberQuota ? statusLinePushIntervalMs : idleCoverageHeartbeatMs;
+          const prev = readJsonSafe(throttlePath);
+          const now = Date.now();
+          if (!prev?.ts || now - Number(prev.ts) >= minGapMs) {
+            writePrivateJson(throttlePath, { ts: now });
+            const child = spawn(process.execPath, [THIS_CLI_PATH, 'sync', '--quiet', '--no-probe'], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+              env: { ...process.env, AGY_FAMILY_SYNC_CLAIMED: '1' },
+            });
+            child.unref();
           }
-        } catch {}
-      }
+        }
+      } catch {}
 
       const chain = readJsonSafe(statusLineChainPath(home));
       if (chain?.command && !isManagedStatusLineCommand(chain.command)) {

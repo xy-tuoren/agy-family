@@ -399,8 +399,9 @@ export async function buildBoardPayload(
     const activeBlockedKeys = await loadActiveVersionBlockedKeys(db, effectiveMinClientVersion);
     integrityRows = (integrityRows || []).filter((ev) => isVersionBlockedEventActive(ev, activeBlockedKeys));
   }
+  const riskIntegrityRows = (integrityRows || []).filter((ev) => ev.severity !== 'info');
   const integrityByMember = new Map();
-  for (const ev of integrityRows || []) {
+  for (const ev of riskIntegrityRows) {
     integrityByMember.set(ev.member_id, (integrityByMember.get(ev.member_id) || 0) + 1);
   }
 
@@ -747,7 +748,7 @@ export async function buildBoardPayload(
       pendingQuotaCount,
       warnCapCount,
       overCapCount,
-      integrityFlags7d: (integrityRows || []).length,
+      integrityFlags7d: riskIntegrityRows.length,
     },
     comparison: {
       prevTotalUsd,
