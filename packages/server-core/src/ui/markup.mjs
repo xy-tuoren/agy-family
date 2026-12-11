@@ -349,71 +349,136 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
 
         <!-- Tab 3: Rules & Notifications -->
         <div class="tab-pane" id="pane-rules">
-          <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" data-i18n="rulesNote">
-            遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；可将仅享受网页端（如 Gemini Web / Google One）、不含 Antigravity 额度的成员设为 0%，不占共享池份额且不阻断校准，一旦误用 Antigravity 将立即标红超额。限额随主号周额度重置自动归零，历史用量永久保留。
-          </div>
-          <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
-          <div class="row-2">
-            <div class="field">
-              <label data-i18n="syncIntervalLbl">组员同步间隔（秒）</label>
-              <input id="setSyncInterval" class="mono" type="number" min="15" max="3600" step="1" />
+          <details class="rules-note-bar" id="rulesNoteDetails">
+            <summary>
+              <span class="rules-note-summary-main">
+                <svg class="rules-note-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/>
+                  <path d="M8 7.2V11M8 4.9V5.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <span id="rulesNoteSummary" data-i18n="rulesNoteShort">Google 家庭组最多 6 人 · 总额 100% · 支持 0% 仅网页端成员</span>
+              </span>
+              <span class="rules-note-toggle" data-i18n="rulesNoteMore">规则说明</span>
+            </summary>
+            <div class="rules-note-body" data-i18n="rulesNote">
+              遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；可将仅享受网页端（如 Gemini Web / Google One）、不含 Antigravity 额度的成员设为 0%，不占共享池份额且不阻断校准，一旦误用 Antigravity 将立即标红超额。限额随主号周额度重置自动归零，历史用量永久保留。
             </div>
-            <div class="field">
-              <label data-i18n="syncIntervalHintLbl">同步说明</label>
-              <div id="syncIntervalHint" style="font-size:12px;color:var(--body);line-height:1.45;min-height:34px;display:flex;align-items:center" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。</div>
-            </div>
-          </div>
-          <div class="field">
-            <label data-i18n="overQuotaActionLbl">超额客户端管控策略（IDE / App / CLI 生效）</label>
-            <select id="setOverQuotaAction">
-              <option value="notify">仅通知（超额发提醒，不自动拦截 · 默认）</option>
-              <option value="auto-lock">超额自动锁（超额后在客户端拦截停用，重置自动恢复）</option>
-              <option value="manual-lock">仅手动锁（仅拦截管理员手动锁定的成员）</option>
-            </select>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45" data-i18n="overQuotaActionHint">仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。</div>
-          </div>
-          <div class="field">
-            <label data-i18n="accessModeLbl">看板访问权限</label>
-            <select id="setAccessMode">
-              <option value="cli-only">仅限 CLI / 成员登录（推荐 · 零密码 · agy-family open）</option>
-              <option value="public">公开只读（知道网址即可查看看板）</option>
-            </select>
-          </div>
-          <div class="row-2">
-            <div class="field">
-              <label data-i18n="maskEmailLbl">页面邮箱显示</label>
-              <select id="setMaskEmail">
-                <option value="true">默认脱敏（如 xy***@gmail.com）</option>
-                <option value="false">向看板访问者显示完整邮箱</option>
-              </select>
-            </div>
-            <div class="field">
-              <label data-i18n="maskIpLbl">页面 IP 显示</label>
-              <select id="setMaskIp">
-                <option value="true">默认脱敏（如 104.233.*.*）</option>
-                <option value="false">向看板访问者显示完整 IP</option>
-              </select>
-            </div>
-          </div>
+          </details>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:10px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px solid var(--hairline);flex-wrap:wrap">
-            <div style="min-width:0;flex:1 1 260px">
-              <div style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="pricingTierLbl">三级缓存定价（自定义 → models.dev / LiteLLM 实时同步 → 内置兜底）</div>
-              <div id="pricingCacheStatus" class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4">—</div>
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="secGeneralSync">基础与同步</div>
+            <div class="settings-group">
+              <div class="settings-grid-general">
+                <div class="field" style="margin:0">
+                  <label for="setBoardTitle" data-i18n="boardNameLbl">家庭组看板名称</label>
+                  <input id="setBoardTitle" />
+                </div>
+                <div class="field" style="margin:0">
+                  <label for="setSyncInterval" data-i18n="syncIntervalLbl">组员同步间隔</label>
+                  <div class="input-unit-wrap">
+                    <input id="setSyncInterval" class="mono" type="number" min="15" max="3600" step="1" />
+                    <span class="input-unit" data-i18n="secUnit">秒</span>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-inline-hint" id="syncIntervalHint" data-i18n="syncIntervalHint">Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。</div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">
-              <button type="button" class="btn btn-sm" id="togglePricingEditorBtn">查看 / 自定义单价</button>
-              <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
-            </div>
-          </div>
+          </section>
 
-          <div id="pricingEditorBox" class="pricing-editor">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <input id="pricingSearchInput" placeholder="搜索模型（如 gemini-4 / opus / flash）" style="flex:1;min-width:160px;height:30px;padding:0 9px;font-size:12px;border-radius:6px;border:1px solid var(--hairline-strong);background:var(--canvas-soft);color:var(--ink)" />
-              <span class="mono" style="font-size:11px;color:var(--muted)">$/1M · In / Out / Cache</span>
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="overQuotaActionLbl">超额客户端管控策略（IDE / App / CLI 生效）</div>
+            <div class="settings-group">
+              <input type="hidden" id="setOverQuotaAction" value="notify" />
+              <div class="policy-grid" id="overQuotaActionGrid" role="radiogroup" aria-label="超额客户端管控策略">
+                <button type="button" class="policy-card" role="radio" aria-checked="false" data-policy="notify">
+                  <span class="policy-card-head">
+                    <span class="policy-card-title" data-i18n="policyNotifyTitle">仅提醒通知</span>
+                    <span class="policy-radio-dot" aria-hidden="true"></span>
+                  </span>
+                  <span class="policy-card-desc" data-i18n="policyNotifyDesc">超额发提醒，不自动拦截</span>
+                </button>
+                <button type="button" class="policy-card" role="radio" aria-checked="false" data-policy="auto-lock">
+                  <span class="policy-card-head">
+                    <span class="policy-card-title" data-i18n="policyAutoLockTitle">超额自动锁</span>
+                    <span class="policy-tag" data-i18n="recommendedTag">推荐</span>
+                    <span class="policy-radio-dot" aria-hidden="true"></span>
+                  </span>
+                  <span class="policy-card-desc" data-i18n="policyAutoLockDesc">客户端自动拦截，重置自动恢复</span>
+                </button>
+                <button type="button" class="policy-card" role="radio" aria-checked="false" data-policy="manual-lock">
+                  <span class="policy-card-head">
+                    <span class="policy-card-title" data-i18n="policyManualLockTitle">仅手动锁定</span>
+                    <span class="policy-radio-dot" aria-hidden="true"></span>
+                  </span>
+                  <span class="policy-card-desc" data-i18n="policyManualLockDesc">仅拦截管理员手动锁定的成员</span>
+                </button>
+              </div>
+              <div class="settings-inline-hint" data-i18n="overQuotaActionHint">仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；双池订阅模式下单池超额（如 Claude）仅暂停该池模型，切回仍有额度的池子（如 Gemini）可继续使用；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。</div>
             </div>
-            <div id="pricingEditorList" class="pricing-list"></div>
-          </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="secAccessPrivacy">访问与隐私</div>
+            <div class="settings-group settings-group-list">
+              <div class="setting-row setting-row-access">
+                <div class="setting-row-copy">
+                  <div class="setting-row-title" data-i18n="accessModeLbl">看板访问权限</div>
+                  <div class="setting-row-desc" id="accessModeHint">推荐 · 零密码，成员通过 agy-family open 免密进入</div>
+                </div>
+                <input type="hidden" id="setAccessMode" value="cli-only" />
+                <div class="seg-pick" id="accessModeSeg" role="radiogroup" aria-label="看板访问权限">
+                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="true" data-access="cli-only" data-i18n="accessCliOnlyShort">仅限成员登录</button>
+                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="false" data-access="public" data-i18n="accessPublicShort">公开只读</button>
+                </div>
+              </div>
+
+              <label class="setting-row setting-switch-row" for="setMaskEmail">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="maskEmailLbl">页面邮箱脱敏</span>
+                  <span class="setting-row-desc" id="maskEmailDesc">已开启 · 看板显示为 <code class="inline-preview mono">xy***@gmail.com</code></span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setMaskEmail" class="agf-switch-input" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+
+              <label class="setting-row setting-switch-row" for="setMaskIp">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="maskIpLbl">页面 IP 脱敏</span>
+                  <span class="setting-row-desc" id="maskIpDesc">已开启 · 看板显示为 <code class="inline-preview mono">104.233.*.*</code></span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setMaskIp" class="agf-switch-input" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="secPricing">参考定价</div>
+            <div class="settings-group settings-group-list">
+              <div class="setting-row setting-row-pricing">
+                <div class="setting-row-copy">
+                  <div class="setting-row-title" data-i18n="pricingTierLbl">模型参考单价（自定义 / models.dev / 内置）</div>
+                  <div id="pricingCacheStatus" class="setting-row-desc mono">—</div>
+                </div>
+                <div class="setting-row-actions">
+                  <button type="button" class="btn btn-sm" id="togglePricingEditorBtn">查看 / 自定义单价</button>
+                  <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
+                </div>
+              </div>
+
+              <div id="pricingEditorBox" class="pricing-editor pricing-editor-embedded">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <input id="pricingSearchInput" placeholder="搜索模型（如 gemini-4 / opus / flash）" style="flex:1;min-width:160px;height:30px;padding:0 9px;font-size:12px;border-radius:6px;border:1px solid var(--hairline-strong);background:var(--surface-card);color:var(--ink)" />
+                  <span class="mono" style="font-size:11px;color:var(--muted)">$/1M · In / Out / Cache</span>
+                </div>
+                <div id="pricingEditorList" class="pricing-list"></div>
+              </div>
+            </div>
+          </section>
 
           <details class="adv-details" id="advancedRulesDetails">
             <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 最低版本门禁 / 查看密码）</summary>
@@ -439,7 +504,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
                   <input id="setViewKey" class="mono" placeholder="留空不加密" />
                 </div>
               </div>
-              <div class="field">
+              <div class="field" style="margin-bottom:0">
                 <label data-i18n="minClientVerLbl">最低客户端版本门禁（可选择版本、输入筛选，或跟随最新）</label>
                 <div class="ver-combo" id="minClientVerCombo">
                   <input id="setMinClientVer" class="mono ver-combo-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="minClientVerMenu" autocomplete="off" spellcheck="false" placeholder="选择版本 / 输入筛选 / latest（留空不限制）" />
@@ -457,7 +522,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
             </div>
           </details>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">
+          <div class="rules-save-bar">
             <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
             <span id="settingsMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
           </div>

@@ -1296,6 +1296,9 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     .icon-refresh.spinning svg, .tab-pane.active, .agf-reveal, .svg-chart.chart-pop {
       animation: none !important;
     }
+    .agf-switch-track, .agf-switch-thumb, .adv-details > summary::after, .rules-note-toggle::after {
+      transition: none !important;
+    }
   }
 
   @media (max-width: 1240px) {
@@ -1407,6 +1410,16 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     .settings-header { padding: 10px 14px; }
     .mq-admin-grid { grid-template-columns: minmax(0, 1fr); }
     .row-2, .row-3 { grid-template-columns: minmax(0, 1fr); }
+    .settings-grid-general { grid-template-columns: minmax(0, 1fr); }
+    .policy-grid { grid-template-columns: minmax(0, 1fr); }
+    .setting-row-access, .setting-row-pricing { flex-direction: column; align-items: stretch; gap: 9px; }
+    .seg-pick { width: 100%; }
+    .seg-pick-btn { flex: 1; text-align: center; }
+    .rules-save-bar {
+      bottom: calc(-20px - env(safe-area-inset-bottom, 0px));
+      margin: 14px -14px calc(-20px - env(safe-area-inset-bottom, 0px));
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
     .range-picker.open .range-popover {
       left: 0;
       right: auto;

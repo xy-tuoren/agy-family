@@ -4935,7 +4935,7 @@ test('minimum client version gate: latest auto-follow mode, version selector opt
   assert.equal(directReports.get(bob.member.id)[0].minVersion, SERVER_VERSION);
   assert.equal(directReports.get(bob.member.id)[0].status, 'blocked');
 
-  // Dashboard HTML includes searchable version combobox markup + valid inline JavaScript
+  // Dashboard HTML includes searchable version combobox + switch & grouped rules panel markup + valid inline JavaScript
   const html = renderDashboardHtml({ boardTitle: 'Version Selector Test' });
   assert.ok(html.includes('id="minClientVerCombo"'));
   assert.ok(html.includes('id="minClientVerMenu"'));
@@ -4944,6 +4944,12 @@ test('minimum client version gate: latest auto-follow mode, version selector opt
   assert.ok(html.includes('id="minClientVerHint"'));
   assert.ok(html.includes('openMinClientVerMenu'));
   assert.ok(html.includes('buildMinClientVerOptions'));
+  assert.ok(html.includes('role="switch" id="setMaskEmail"'));
+  assert.ok(html.includes('role="switch" id="setMaskIp"'));
+  assert.ok(html.includes('id="overQuotaActionGrid"'));
+  assert.ok(html.includes('id="accessModeSeg"'));
+  assert.ok(html.includes('class="rules-save-bar"'));
+  assert.ok(html.includes('syncRulesControlsUi'));
   const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.ok(scriptMatches.length >= 1);
   for (const m of scriptMatches) {

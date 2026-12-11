@@ -104,10 +104,13 @@ async function loadAdmin() {
   if (oqaSel) oqaSel.value = ['auto-lock', 'manual-lock', 'notify'].includes(data.settings.overQuotaAction) ? data.settings.overQuotaAction : 'notify';
   const amSel = document.getElementById('setAccessMode');
   if (amSel) amSel.value = data.settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
-  const meSel = document.getElementById('setMaskEmail');
-  if (meSel) meSel.value = data.settings.maskPublicEmail ? 'true' : 'false';
-  const miSel = document.getElementById('setMaskIp');
-  if (miSel) miSel.value = data.settings.maskPublicIp ? 'true' : 'false';
+  const meChk = document.getElementById('setMaskEmail');
+  if (meChk) meChk.checked = Boolean(data.settings.maskPublicEmail);
+  const miChk = document.getElementById('setMaskIp');
+  if (miChk) miChk.checked = Boolean(data.settings.maskPublicIp);
+  if (typeof syncRulesControlsUi === 'function') syncRulesControlsUi();
+  const settingsMsgEl = document.getElementById('settingsMsg');
+  if (settingsMsgEl) settingsMsgEl.textContent = '';
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
   const syncIntervalInput = document.getElementById('setSyncInterval');

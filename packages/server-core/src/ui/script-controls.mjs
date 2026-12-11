@@ -420,9 +420,11 @@ function positionMinClientVerMenu() {
 function selectMinClientVerOption(opt) {
   const input = document.getElementById('setMinClientVer');
   if (!input || !opt) return;
+  const changed = input.value !== opt.value;
   input.value = opt.value;
   syncMinClientVerUi();
   closeMinClientVerMenu(false);
+  if (changed && typeof markRulesDirty === 'function') markRulesDirty();
 }
 
 function openMinClientVerMenu(filterQuery) {
@@ -563,6 +565,130 @@ function openMinClientVerMenu(filterQuery) {
       input.focus();
     }
   });
+})();
+
+// --- Rules Panel: Policy Cards, Segmented Access Control & Privacy Switches ---
+function markRulesDirty() {
+  const msg = document.getElementById('settingsMsg');
+  if (!msg) return;
+  msg.style.color = 'var(--muted)';
+  msg.textContent = lang === 'zh' ? '有未保存更改' : 'Unsaved changes';
+}
+
+function syncRulesControlsUi() {
+  const policyVal = document.getElementById('setOverQuotaAction')?.value || 'notify';
+  document.querySelectorAll('#overQuotaActionGrid .policy-card').forEach((btn) => {
+    const active = btn.getAttribute('data-policy') === policyVal;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+
+  const accessVal = document.getElementById('setAccessMode')?.value === 'public' ? 'public' : 'cli-only';
+  document.querySelectorAll('#accessModeSeg .seg-pick-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-access') === accessVal;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+  const accessHint = document.getElementById('accessModeHint');
+  if (accessHint) {
+    accessHint.innerHTML = accessVal === 'cli-only'
+      ? (lang === 'zh'
+          ? '推荐 · 零密码，成员通过 <code class="inline-preview mono">agy-family open</code> 免密进入'
+          : 'Recommended · passwordless access via <code class="inline-preview mono">agy-family open</code>')
+      : (lang === 'zh'
+          ? '知道网址即可只读查看，可在下方高级设置附加查看密码'
+          : 'Anyone with the URL can view read-only (optional view key in Advanced)');
+  }
+
+  const maskEmail = Boolean(document.getElementById('setMaskEmail')?.checked);
+  const emailDesc = document.getElementById('maskEmailDesc');
+  if (emailDesc) {
+    emailDesc.innerHTML = maskEmail
+      ? (lang === 'zh'
+          ? '已开启 · 看板显示为 <code class="inline-preview mono">xy***@gmail.com</code>'
+          : 'On · shown on board as <code class="inline-preview mono">xy***@gmail.com</code>')
+      : (lang === 'zh'
+          ? '已关闭 · 看板访问者可见完整邮箱'
+          : 'Off · full email addresses visible on board');
+  }
+
+  const maskIp = Boolean(document.getElementById('setMaskIp')?.checked);
+  const ipDesc = document.getElementById('maskIpDesc');
+  if (ipDesc) {
+    ipDesc.innerHTML = maskIp
+      ? (lang === 'zh'
+          ? '已开启 · 看板显示为 <code class="inline-preview mono">104.233.*.*</code>'
+          : 'On · shown on board as <code class="inline-preview mono">104.233.*.*</code>')
+      : (lang === 'zh'
+          ? '已关闭 · 看板访问者可见完整 IP 地址'
+          : 'Off · full IP addresses visible on board');
+  }
+}
+
+(function bindRulesPanelControls() {
+  const policyGrid = document.getElementById('overQuotaActionGrid');
+  const policyInput = document.getElementById('setOverQuotaAction');
+  if (policyGrid && policyInput) {
+    const cards = () => Array.from(policyGrid.querySelectorAll('.policy-card'));
+    policyGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('.policy-card');
+      if (!btn) return;
+      const next = btn.getAttribute('data-policy') || 'notify';
+      if (policyInput.value !== next) {
+        policyInput.value = next;
+        syncRulesControlsUi();
+        markRulesDirty();
+      }
+    });
+    policyGrid.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const list = cards();
+      const idx = list.indexOf(document.activeElement);
+      if (idx < 0) return;
+      e.preventDefault();
+      const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+      const target = list[nextIdx];
+      target.focus();
+      policyInput.value = target.getAttribute('data-policy') || 'notify';
+      syncRulesControlsUi();
+      markRulesDirty();
+    });
+  }
+
+  const accessSeg = document.getElementById('accessModeSeg');
+  const accessInput = document.getElementById('setAccessMode');
+  if (accessSeg && accessInput) {
+    accessSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-pick-btn');
+      if (!btn) return;
+      const next = btn.getAttribute('data-access') === 'public' ? 'public' : 'cli-only';
+      if (accessInput.value !== next) {
+        accessInput.value = next;
+        syncRulesControlsUi();
+        markRulesDirty();
+      }
+    });
+  }
+
+  document.getElementById('setMaskEmail')?.addEventListener('change', () => {
+    syncRulesControlsUi();
+    markRulesDirty();
+  });
+  document.getElementById('setMaskIp')?.addEventListener('change', () => {
+    syncRulesControlsUi();
+    markRulesDirty();
+  });
+
+  ['setBoardTitle', 'setSyncInterval', 'setWarnPct', 'setOfflineHrs', 'setTimezone', 'setViewKey', 'setMinClientVer'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', markRulesDirty);
+    el.addEventListener('change', markRulesDirty);
+  });
+  document.getElementById('minClientVerMenu')?.addEventListener('click', (e) => {
+    if (e.target.closest('.cselect-opt')) markRulesDirty();
+  });
+  document.getElementById('clearMinClientVerBtn')?.addEventListener('click', markRulesDirty);
 })();
 
 const ALLOWED_REFRESH_SECS = [0, 5, 10, 15, 30, 60, 300];
@@ -1172,8 +1298,8 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
           overQuotaAction: document.getElementById('setOverQuotaAction')?.value || 'notify',
           boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
-          maskPublicEmail: document.getElementById('setMaskEmail')?.value === 'true',
-          maskPublicIp: document.getElementById('setMaskIp')?.value === 'true',
+          maskPublicEmail: Boolean(document.getElementById('setMaskEmail')?.checked),
+          maskPublicIp: Boolean(document.getElementById('setMaskIp')?.checked),
           defaultDailyCapUsd: 0,
           defaultWeeklyCapUsd: 0,
           defaultCycleCapUsd: 0,
