@@ -2113,3 +2113,169 @@ test('quiet-sqlite-warning suppresses Node 22 SQLite ExperimentalWarning without
     assert.doesNotMatch(src, /^\s*import\s+[^\n]*['"]node:sqlite['"]/m, `${rel} must not statically import node:sqlite`);
   }
 });
+
+test('detectLocalActiveAccountHash & readLocalActiveEmailHint fall back to Windows Credential Manager for CLI-only installs (#15)', async (t) => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'agy-win-cred-'));
+  t.after(() => rmSync(fakeHome, { recursive: true, force: true }));
+
+  const sysRoot = join(fakeHome, 'Windows');
+  const psDir = join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+  const appData = join(fakeHome, 'AppData', 'Roaming');
+  const scopeDir = join(appData, 'antigravity');
+  mkdirSync(psDir, { recursive: true });
+  mkdirSync(scopeDir, { recursive: true });
+  writeFileSync(join(psDir, 'powershell.exe'), 'stub', 'utf8');
+  const scopePath = join(scopeDir, 'credential-user-scope');
+  writeFileSync(scopePath, 'scope-v1', 'utf8');
+
+  const winEnv = { SystemRoot: sysRoot, APPDATA: appData, PATH: '' };
+  const makeJwt = (email) => {
+    const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const body = Buffer.from(JSON.stringify({ email, sub: '12345' })).toString('base64url');
+    return `${hdr}.${body}.sig`;
+  };
+
+  const familyEmail = 'wincli@gmail.com';
+  const familyHash = hashEmailSha256(familyEmail);
+  const personalEmail = 'personal@gmail.com';
+  const personalHash = hashEmailSha256(personalEmail);
+  const hexEmail = 'hexcli@gmail.com';
+  const hexHash = hashEmailSha256(hexEmail);
+
+  // Saved family vault exists on disk, but MUST NOT be used to spoof active-account detection.
+  const vaultFile = familyQuotaAuthPath(fakeHome);
+  mkdirSync(join(fakeHome, '.config', 'agy-family'), { recursive: true });
+  writeFileSync(
+    vaultFile,
+    JSON.stringify({ version: 1, accounts: { [familyHash]: { accessToken: 'vault-at', refreshToken: 'vault-rt' } } }),
+    'utf8',
+  );
+
+  let currentSecret = `go-keyring-base64:${Buffer.from(
+    JSON.stringify({ token: { access_token: 'secret-at', refresh_token: 'secret-rt', id_token: makeJwt(familyEmail) } }),
+  ).toString('base64')}`;
+  let execCalls = 0;
+  const mockExec = (bin, args, opts) => {
+    execCalls += 1;
+    assert.ok(String(bin).toLowerCase().endsWith('powershell.exe'));
+    assert.equal(opts?.windowsHide, true);
+    assert.ok(Array.isArray(args) && args.some((a) => String(a).includes('gemini:antigravity')));
+    return currentSecret;
+  };
+
+  const t0 = 1_770_000_000_000;
+
+  // 1. First read on Windows CLI-only (no app_storage.json, no state.vscdb, no ~/.gemini/*oauth-token)
+  const first = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'win32',
+    env: winEnv,
+    now: t0,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(first.emailHash, familyHash);
+  assert.equal(first.source, 'windows-credential');
+  assert.equal(first.bySource.cli, familyHash);
+  assert.equal(execCalls, 1);
+
+  // Cache stores SHA-256 hash only — zero plaintext emails or OAuth tokens on disk
+  const cachePath = join(fakeHome, '.config', 'agy-family', 'active-account.json');
+  const rawCache = readFileSync(cachePath, 'utf8');
+  assert.ok(rawCache.includes(familyHash));
+  assert.equal(rawCache.includes(familyEmail), false);
+  assert.equal(rawCache.includes('secret-at'), false);
+  assert.equal(rawCache.includes('secret-rt'), false);
+
+  // 2. Subsequent hook read within 5-minute TTL with unchanged credential-user-scope hits cache (0 extra PowerShell calls)
+  const cachedHit = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'win32',
+    env: winEnv,
+    now: t0 + 60_000,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(cachedHit.emailHash, familyHash);
+  assert.equal(cachedHit.source, 'windows-credential');
+  assert.equal(execCalls, 1);
+
+  // 3. Switching account updates credential-user-scope -> immediate cache invalidation & mismatch detection
+  currentSecret = JSON.stringify({ id_token: makeJwt(personalEmail) });
+  writeFileSync(scopePath, 'scope-v2-switched-account', 'utf8');
+  const switched = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'win32',
+    env: winEnv,
+    now: t0 + 90_000,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(switched.emailHash, personalHash);
+  assert.equal(switched.source, 'windows-credential');
+  assert.equal(execCalls, 2);
+
+  // 4. freshSystemCredential=true (manual sync / --dry-run) bypasses cache even if scope file didn't change
+  currentSecret = `go-keyring-encoded:${Buffer.from(JSON.stringify({ email: hexEmail }), 'utf8').toString('hex')}`;
+  const forced = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'win32',
+    env: winEnv,
+    now: t0 + 95_000,
+    freshSystemCredential: true,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(forced.emailHash, hexHash);
+  assert.equal(forced.source, 'windows-credential');
+  assert.equal(execCalls, 3);
+
+  // 5. Logged out (empty OS credential) must return none — never fall back to saved family-quota-auth.json vault
+  currentSecret = '';
+  const loggedOut = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'win32',
+    env: winEnv,
+    now: t0 + 100_000,
+    freshSystemCredential: true,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(loggedOut.emailHash, null);
+  assert.equal(loggedOut.source, 'none');
+  assert.equal(execCalls, 4);
+
+  // 6. readLocalActiveEmailHint also resolves Windows Credential Manager for `agy-family ls` / `master status`
+  currentSecret = JSON.stringify({ id_token: makeJwt(personalEmail) });
+  const hint = readLocalActiveEmailHint({
+    home: fakeHome,
+    platform: 'win32',
+    env: winEnv,
+    execFileSyncFn: mockExec,
+  });
+  assert.equal(hint?.email, personalEmail);
+  assert.equal(hint?.emailHash, personalHash);
+  assert.equal(hint?.maskedEmail, maskEmailHint(personalEmail));
+  assert.equal(hint?.source, 'windows-credential');
+  assert.equal(execCalls, 5);
+
+  // 7. macOS MUST NOT invoke OS Keychain by default (zero Keychain prompts)
+  const darwinRes = await detectLocalActiveAccountHash({
+    home: fakeHome,
+    clientKind: 'cli',
+    expectedEmailHash: familyHash,
+    platform: 'darwin',
+    env: {},
+    now: t0 + 110_000,
+    execFileSyncFn: () => {
+      throw new Error('darwin must not read OS keychain by default');
+    },
+  });
+  assert.equal(darwinRes.emailHash, null);
+  assert.equal(darwinRes.source, 'none');
+});

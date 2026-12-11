@@ -113,6 +113,7 @@ export async function buildSyncPayload({
   forcePersonalQuota = false,
   personalQuotaFetch = null,
   readKeyring = undefined,
+  freshSystemCredential = false,
 } = {}) {
   if (refreshPersonalQuota !== false) {
     try {
@@ -163,6 +164,8 @@ export async function buildSyncPayload({
           ideStateDbPath,
           sqlJsModule,
           now,
+          ...(readKeyring !== undefined ? { readSystemCredential: readKeyring } : {}),
+          freshSystemCredential,
         });
 
   const verifiedHosted = Array.isArray(scan.verifiedHostedSources) ? scan.verifiedHostedSources : [];

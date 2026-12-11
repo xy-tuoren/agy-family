@@ -14,11 +14,13 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { estimateUsageUsd } from './pricing.mjs';
 import { loadSqliteAsync } from './quiet-sqlite-warning.mjs';
+import { decodeCredentialJson, readAntigravitySystemCredentialSecret } from './system-credential.mjs';
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
 const EMAIL_BASIC_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LEDGER_RETENTION_MS = 35 * 24 * 60 * 60 * 1000;
 const ACTIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SYSTEM_CRED_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function normalizeEmail(rawEmail) {
   const s = String(rawEmail || '').trim().toLowerCase();
@@ -116,7 +118,7 @@ export function writeActiveAccountCache(
 function readActiveAccountCache(home, now) {
   try {
     const cacheFile = join(home, '.config', 'agy-family', 'active-account.json');
-    if (!existsSync(cacheFile)) return { any: '', desktop: '', cli: '' };
+    if (!existsSync(cacheFile)) return { any: '', desktop: '', cli: '', systemCred: null };
     const cached = JSON.parse(readFileSync(cacheFile, 'utf8')) || {};
     const fresh = (entry) =>
       entry &&
@@ -124,14 +126,117 @@ function readActiveAccountCache(home, now) {
       now - Number(entry.observedAt || 0) <= ACTIVE_CACHE_TTL_MS
         ? normalizeSha256Hex(entry.emailHash)
         : '';
+    const sysRaw = cached.systemCred && typeof cached.systemCred === 'object' ? cached.systemCred : null;
+    const systemCred =
+      sysRaw && Number.isFinite(Number(sysRaw.observedAt))
+        ? {
+            emailHash: normalizeSha256Hex(sysRaw.emailHash || ''),
+            scopeFp: String(sysRaw.scopeFp || ''),
+            observedAt: Number(sysRaw.observedAt),
+          }
+        : null;
     return {
       any: fresh(cached),
       desktop: fresh(cached.desktop),
       cli: fresh(cached.cli),
+      systemCred,
     };
   } catch {
-    return { any: '', desktop: '', cli: '' };
+    return { any: '', desktop: '', cli: '', systemCred: null };
   }
+}
+
+function writeSystemCredentialAccountCache(emailHash, { home = homedir(), scopeFp = '', now = Date.now() } = {}) {
+  const cacheFile = join(home, '.config', 'agy-family', 'active-account.json');
+  try {
+    let existing = {};
+    if (existsSync(cacheFile)) {
+      try {
+        existing = JSON.parse(readFileSync(cacheFile, 'utf8')) || {};
+      } catch {
+        existing = {};
+      }
+    }
+    const cleanHash = normalizeSha256Hex(emailHash);
+    const next = {
+      ...existing,
+      systemCred: {
+        emailHash: cleanHash,
+        scopeFp: String(scopeFp || ''),
+        observedAt: now,
+      },
+    };
+    mkdirSync(dirname(cacheFile), { recursive: true });
+    writeFileSync(cacheFile, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      chmodSync(cacheFile, 0o600);
+    } catch {
+      // Ignore chmod errors on non-POSIX filesystems.
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fingerprintCredentialUserScope({ home = homedir(), platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'win32') return '';
+  const useEnvDirs = home === homedir() || env !== process.env;
+  const appData = (useEnvDirs && env.APPDATA) || join(home, 'AppData', 'Roaming');
+  const candidates = [
+    join(appData, 'Antigravity', 'credential-user-scope'),
+    join(appData, 'antigravity', 'credential-user-scope'),
+  ];
+  for (const fp of candidates) {
+    try {
+      if (!existsSync(fp)) continue;
+      const st = statSync(fp);
+      return `${Math.round(st.mtimeMs || 0)}:${Number(st.size) || 0}`;
+    } catch {
+      // Ignore inaccessible scope marker.
+    }
+  }
+  return '';
+}
+
+export function extractEmailFromSystemCredentialSecret(secret) {
+  const parsed = decodeCredentialJson(secret);
+  if (!parsed || typeof parsed !== 'object') return '';
+  const token = parsed.token && typeof parsed.token === 'object' ? parsed.token : parsed;
+  return (
+    normalizeEmail(parsed.id_token_email || parsed.email || parsed.account?.email || token.email || token.id_token_email || '') ||
+    decodeJwtEmailUnsafe(parsed.id_token || parsed.idToken || token.id_token || token.idToken || '')
+  );
+}
+
+function readEmailHashFromSystemCredential({
+  home = homedir(),
+  platform = process.platform,
+  env = process.env,
+  now = Date.now(),
+  cachedSystemCred = null,
+  freshSystemCredential = false,
+  execFileSyncFn = undefined,
+} = {}) {
+  const scopeFp = fingerprintCredentialUserScope({ home, platform, env });
+  if (
+    !freshSystemCredential &&
+    cachedSystemCred &&
+    cachedSystemCred.scopeFp === scopeFp &&
+    now - cachedSystemCred.observedAt >= 0 &&
+    now - cachedSystemCred.observedAt <= SYSTEM_CRED_CACHE_TTL_MS
+  ) {
+    return cachedSystemCred.emailHash || '';
+  }
+  const secret = readAntigravitySystemCredentialSecret({
+    platform,
+    env,
+    ...(typeof execFileSyncFn === 'function' ? { execFileSyncFn } : {}),
+  });
+  const email = secret ? extractEmailFromSystemCredentialSecret(secret) : '';
+  const emailHash = email ? hashEmailSha256(email) || '' : '';
+  writeSystemCredentialAccountCache(emailHash, { home, scopeFp, now });
+  return emailHash;
 }
 
 export function defaultDesktopAppStoragePaths({
@@ -225,7 +330,7 @@ export function readEmailFromOAuthTokenFile(tokPath) {
   }
 }
 
-function readEmailFromCliTokenFile(home) {
+export function readEmailFromCliTokenFile(home) {
   const candidates = [
     join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
     join(home, '.gemini', 'jetski-standalone-oauth-token'),
@@ -336,6 +441,9 @@ export async function detectLocalActiveAccountHash({
   platform = process.platform,
   env = process.env,
   now = Date.now(),
+  readSystemCredential = undefined,
+  freshSystemCredential = false,
+  execFileSyncFn = undefined,
 } = {}) {
   const cleanExpected = normalizeSha256Hex(expectedEmailHash);
   const explicitHint = normalizeSha256Hex(hintEmailHash) || hashEmailSha256(hintEmail) || '';
@@ -376,9 +484,36 @@ export async function detectLocalActiveAccountHash({
   }
 
   const cliInfo = readEmailFromCliTokenFile(home);
-  const cliHash = hashEmailSha256(cliInfo.email) || '';
+  let cliHash = hashEmailSha256(cliInfo.email) || '';
+  let cliSource = cliHash ? 'cli-token' : '';
   const cliMtimeMs = cliInfo.mtimeMs;
   const cached = readActiveAccountCache(home, now);
+
+  // Windows agy CLI (1.5+) stores its OAuth credential in Windows Credential Manager (`gemini:antigravity`)
+  // instead of `~/.gemini/*oauth-token`. Fall back strictly to the live OS credential (never the saved
+  // family vault) when no CLI token file exists, cached by hash + `credential-user-scope` fingerprint.
+  const shouldReadSystemCred =
+    !explicitHint &&
+    !cliHash &&
+    (readSystemCredential === true ||
+      (readSystemCredential !== false &&
+        platform === 'win32' &&
+        (typeof execFileSyncFn === 'function' || home === homedir())));
+  if (shouldReadSystemCred) {
+    const sysHash = readEmailHashFromSystemCredential({
+      home,
+      platform,
+      env,
+      now,
+      cachedSystemCred: cached.systemCred,
+      freshSystemCredential,
+      execFileSyncFn,
+    });
+    if (sysHash) {
+      cliHash = sysHash;
+      cliSource = platform === 'win32' ? 'windows-credential' : 'system-credential';
+    }
+  }
 
   const resolvedDesktop = ideHash || cached.desktop || explicitHint || cliHash || cached.any || null;
   const resolvedCli = explicitHint || cliHash || cached.cli || ideHash || cached.any || null;
@@ -397,7 +532,7 @@ export async function detectLocalActiveAccountHash({
       primarySource = 'ide-cache';
     } else if (cliHash) {
       primaryHash = cliHash;
-      primarySource = 'cli-token';
+      primarySource = cliSource || 'cli-token';
     } else if (cached.any) {
       primaryHash = cached.any;
       primarySource = 'hook-cache';
@@ -411,17 +546,17 @@ export async function detectLocalActiveAccountHash({
       primarySource = ideSource;
     } else if (cleanExpected && cliHash === cleanExpected && ideHash !== cleanExpected) {
       primaryHash = cliHash;
-      primarySource = 'cli-token';
+      primarySource = cliSource || 'cli-token';
     } else if (ideMtimeMs > cliMtimeMs) {
       primaryHash = ideHash;
       primarySource = ideSource;
     } else {
       primaryHash = cliHash;
-      primarySource = 'cli-token';
+      primarySource = cliSource || 'cli-token';
     }
   } else if (cliHash) {
     primaryHash = cliHash;
-    primarySource = 'cli-token';
+    primarySource = cliSource || 'cli-token';
   } else if (ideHash) {
     primaryHash = ideHash;
     primarySource = ideSource;

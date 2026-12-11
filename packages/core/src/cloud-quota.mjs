@@ -17,9 +17,11 @@ import {
   hashAgyBarAccountKey,
   ingestStatusLineQuotaPayload,
   readLocalQuotaCache,
-  resolvePowerShellBinary,
 } from './quota.mjs';
+import { decodeCredentialJson, readAntigravitySystemCredentialSecret } from './system-credential.mjs';
 import { resolveSyncIntervalSeconds } from './sync-interval.mjs';
+
+export { readAntigravitySystemCredentialSecret };
 
 export const CLOUD_CODE_DAILY_BASE = 'https://daily-cloudcode-pa.googleapis.com';
 export const CLOUD_CODE_PROD_BASE = 'https://cloudcode-pa.googleapis.com';
@@ -32,64 +34,6 @@ export const ANTIGRAVITY_OAUTH_CLIENT_ID = '1071006060591-tmhssin2h21lcre235vtol
 // solely to exchange the locally-stored refresh_token for a fresh access_token so Desktop-IDE-only members can
 // refresh their own 5h/weekly quota without the `agy` CLI. Override via AGY_OAUTH_CLIENT_SECRET if it ever rotates.
 export const ANTIGRAVITY_OAUTH_CLIENT_SECRET = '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';
-
-// OS keychain coordinates the Antigravity desktop client uses for its Google credential (shared with `agy`).
-const KEYRING_SERVICE = 'gemini';
-const KEYRING_ACCOUNT = 'antigravity';
-const WINDOWS_CREDENTIAL_TARGET = 'gemini:antigravity';
-// PowerShell P/Invoke that reads the generic Windows Credential Manager blob and writes it to stdout as UTF-8.
-const WIN_CRED_READ_PS1 = [
-  '$ErrorActionPreference = "SilentlyContinue"',
-  'Add-Type -TypeDefinition @"',
-  'using System;using System.Runtime.InteropServices;using System.Text;',
-  'public static class AgyFamCred{',
-  ' [StructLayout(LayoutKind.Sequential)] public struct CREDENTIAL{public uint Flags;public uint Type;public IntPtr TargetName;public IntPtr Comment;public long LastWritten;public uint CredentialBlobSize;public IntPtr CredentialBlob;public uint Persist;public uint AttributeCount;public IntPtr Attributes;public IntPtr TargetAlias;public IntPtr UserName;}',
-  ' [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern bool CredReadW(string t,uint y,uint f,out IntPtr c);',
-  ' [DllImport("advapi32.dll")] public static extern void CredFree(IntPtr c);',
-  ' public static string Read(string t){IntPtr p;if(!CredReadW(t,1,0,out p))return "";try{var c=(CREDENTIAL)Marshal.PtrToStructure(p,typeof(CREDENTIAL));if(c.CredentialBlob==IntPtr.Zero||c.CredentialBlobSize==0)return "";byte[] b=new byte[c.CredentialBlobSize];Marshal.Copy(c.CredentialBlob,b,0,(int)c.CredentialBlobSize);return Encoding.UTF8.GetString(b);}finally{CredFree(p);}}',
-  '}',
-  '"@',
-  `[Console]::Out.Write([AgyFamCred]::Read("${WINDOWS_CREDENTIAL_TARGET}"))`,
-].join('\n');
-
-/**
- * Read the Antigravity desktop client's Google credential directly from the OS keychain, so members who only ever
- * open the Desktop IDE (and never sign into the `agy` CLI) can still refresh their own subscription quota.
- * Returns the raw secret string (JSON, possibly `go-keyring-base64:`-prefixed on macOS), or '' when unavailable.
- * The secret never leaves the device — only the resulting quota percentages are uploaded.
- */
-export function readAntigravitySystemCredentialSecret({
-  platform = process.platform,
-  env = process.env,
-  execFileSyncFn = execFileSync,
-} = {}) {
-  const run = (bin, args) =>
-    String(
-      execFileSyncFn(bin, args, {
-        encoding: 'utf8',
-        timeout: 15_000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-        windowsHide: platform === 'win32',
-      }) || '',
-    ).trim();
-  try {
-    if (platform === 'darwin') {
-      return run('/usr/bin/security', ['find-generic-password', '-s', KEYRING_SERVICE, '-a', KEYRING_ACCOUNT, '-w']);
-    }
-    if (platform === 'linux') {
-      const bin = existsSync('/usr/bin/secret-tool') ? '/usr/bin/secret-tool' : 'secret-tool';
-      return run(bin, ['lookup', 'service', KEYRING_SERVICE, 'username', KEYRING_ACCOUNT]);
-    }
-    if (platform === 'win32') {
-      const ps = resolvePowerShellBinary({ env, platform });
-      if (!ps) return '';
-      return run(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_CRED_READ_PS1]);
-    }
-  } catch {
-    return '';
-  }
-  return '';
-}
 
 const LOAD_CODE_ASSIST_PATH = 'v1internal:loadCodeAssist';
 const ONBOARD_USER_PATH = 'v1internal:onboardUser';
@@ -157,25 +101,6 @@ function decodeJwtEmail(jwt) {
   }
 }
 
-function decodeCredentialText(raw) {
-  let text = String(raw || '').trim();
-  if (!text) return null;
-  const prefix = 'go-keyring-base64:';
-  if (text.startsWith(prefix)) {
-    try {
-      text = Buffer.from(text.slice(prefix.length), 'base64').toString('utf8').trim();
-    } catch {
-      return null;
-    }
-  }
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function expiryMsFromToken(token) {
   if (!token || typeof token !== 'object') return null;
   const raw = token.expiry || token.expires_at || token.expiresAt || null;
@@ -187,7 +112,7 @@ function expiryMsFromToken(token) {
 }
 
 export function parseAntigravityCredential(raw) {
-  const parsed = typeof raw === 'string' ? decodeCredentialText(raw) : raw;
+  const parsed = typeof raw === 'string' ? decodeCredentialJson(raw) : raw;
   if (!parsed || typeof parsed !== 'object') return null;
   const token = parsed.token && typeof parsed.token === 'object' ? parsed.token : parsed;
   const accessToken = String(token.access_token || token.accessToken || '').trim();

@@ -377,6 +377,7 @@ async function uploadUsage({
     fullSync: dryRun || fullSync,
     lookbackDays,
     refreshPersonalQuota: false,
+    freshSystemCredential: dryRun || !quiet,
   });
 
   if (!scan.supported) {
@@ -533,6 +534,11 @@ async function runHookCommand(eventArg) {
       try {
         capturedRes = ingestStatusLineQuotaPayload(payload, { home });
       } catch {}
+      if (capturedRes.emailHash) {
+        try {
+          writeActiveAccountCache(capturedRes.emailHash, { home, slot: 'cli', source: 'statusline' });
+        } catch {}
+      }
 
       const statusLinePushIntervalMs = Math.max(15_000, resolveSyncIntervalSeconds({ home }) * 1000);
       const idleCoverageHeartbeatMs = Math.max(10 * 60_000, statusLinePushIntervalMs);

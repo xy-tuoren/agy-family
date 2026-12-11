@@ -9,8 +9,19 @@ import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync,
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
+import {
+  defaultDesktopAppStoragePaths,
+  extractEmailFromSystemCredentialSecret,
+  hashEmailSha256,
+  maskEmailHint,
+  normalizeEmail,
+  normalizeSha256Hex,
+  readEmailFromCliTokenFile,
+} from './account.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
+import { readAntigravitySystemCredentialSecret, resolvePowerShellBinary } from './system-credential.mjs';
+
+export { resolvePowerShellBinary };
 
 const EPOCH_SENTINEL_MS = 86_400_000;
 const RESET_TOLERANCE_MS = 5_000;
@@ -169,52 +180,54 @@ export function writeLocalQuotaCache(cacheObj, { home = homedir() } = {}) {
   return fp;
 }
 
-export function readLocalActiveEmailHint({ home = homedir(), platform = process.platform, env = process.env } = {}) {
-  const tokPath = join(home, '.gemini', 'jetski-standalone-oauth-token');
-  if (existsSync(tokPath)) {
-    try {
-      let raw = readFileSync(tokPath, 'utf8').trim();
-      const prefix = 'go-keyring-base64:';
-      if (raw.startsWith(prefix)) {
-        raw = Buffer.from(raw.slice(prefix.length), 'base64').toString('utf8').trim();
-      }
-      const parsed = JSON.parse(raw);
-      let email = normalizeEmail(parsed?.id_token_email || parsed?.email || parsed?.token?.email || '');
-      if (!email) {
-        const jwt = parsed?.id_token || parsed?.token?.id_token || '';
-        if (typeof jwt === 'string' && jwt.includes('.')) {
-          const p1 = jwt.trim().split('.')[1];
-          if (p1) {
-            const claims = JSON.parse(Buffer.from(p1, 'base64url').toString('utf8'));
-            email = normalizeEmail(claims?.email || '');
-          }
-        }
-      }
-      if (email) {
-        return { email, emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'cli-token' };
-      }
-    } catch {}
+export function readLocalActiveEmailHint({
+  home = homedir(),
+  platform = process.platform,
+  env = process.env,
+  readSystemCredential = undefined,
+  execFileSyncFn = undefined,
+} = {}) {
+  const cliTok = readEmailFromCliTokenFile(home);
+  if (cliTok.email) {
+    return {
+      email: cliTok.email,
+      emailHash: hashEmailSha256(cliTok.email),
+      maskedEmail: maskEmailHint(cliTok.email),
+      source: 'cli-token',
+    };
   }
 
   // Fallback: Antigravity 2.0 Desktop app_storage.json
-  const useEnvDirs = home === homedir() || env !== process.env;
-  const appStorageCandidates =
-    platform === 'darwin'
-      ? [join(home, 'Library', 'Application Support', 'Antigravity', 'app_storage.json')]
-      : platform === 'win32'
-        ? [
-            join((useEnvDirs && env.APPDATA) || join(home, 'AppData', 'Roaming'), 'Antigravity', 'app_storage.json'),
-            join((useEnvDirs && env.LOCALAPPDATA) || join(home, 'AppData', 'Local'), 'Antigravity', 'app_storage.json'),
-          ]
-        : [join((useEnvDirs && env.XDG_CONFIG_HOME) || join(home, '.config'), 'Antigravity', 'app_storage.json')];
-
-  for (const fp of appStorageCandidates) {
+  for (const fp of defaultDesktopAppStoragePaths({ home, platform, env })) {
     const parsed = readJsonSafe(fp);
     const email = normalizeEmail(
       parsed?.['agy.onboarding.lastLoginUsername'] || parsed?.['agy.auth.email'] || parsed?.email || '',
     );
     if (email) {
       return { email, emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'desktop-app-storage' };
+    }
+  }
+
+  // Fallback on Windows: agy CLI (1.5+) stores its OAuth credential in Windows Credential Manager (`gemini:antigravity`).
+  const shouldReadSystemCred =
+    readSystemCredential === true ||
+    (readSystemCredential !== false &&
+      platform === 'win32' &&
+      (typeof execFileSyncFn === 'function' || home === homedir()));
+  if (shouldReadSystemCred) {
+    const secret = readAntigravitySystemCredentialSecret({
+      platform,
+      env,
+      ...(typeof execFileSyncFn === 'function' ? { execFileSyncFn } : {}),
+    });
+    const email = secret ? extractEmailFromSystemCredentialSecret(secret) : '';
+    if (email) {
+      return {
+        email,
+        emailHash: hashEmailSha256(email),
+        maskedEmail: maskEmailHint(email),
+        source: platform === 'win32' ? 'windows-credential' : 'system-credential',
+      };
     }
   }
   return null;
@@ -730,27 +743,6 @@ export function resolvePython3Binary({ env = process.env, platform = process.pla
   for (const fp of candidates) {
     if (seen.has(fp)) continue;
     seen.add(fp);
-    if (isExecutableFile(fp, platform)) return fp;
-  }
-  return null;
-}
-
-export function resolvePowerShellBinary({ env = process.env, platform = process.platform } = {}) {
-  if (platform !== 'win32') return null;
-  const systemRoot = getEnvValueCaseInsensitive(env, 'SystemRoot') || 'C:\\Windows';
-  const pathDirs = getEnvValueCaseInsensitive(env, 'PATH')
-    .split(';')
-    .filter(Boolean);
-  const candidates = [
-    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ...pathDirs.map((d) => join(d, 'powershell.exe')),
-    ...pathDirs.map((d) => join(d, 'pwsh.exe')),
-  ];
-  const seen = new Set();
-  for (const fp of candidates) {
-    const key = fp.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
     if (isExecutableFile(fp, platform)) return fp;
   }
   return null;
