@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.62] - 2026-12-10
+
+### Fixed
+- **Cloudflare Worker `__name is not defined` browser error when expanding member details** (`packages/server-core/src/ui/version-recovery.mjs`, `packages/server-core/src/ui/script-core.mjs`):
+  - Removed nested named helper arrows inside `renderVersionReports` (which is serialized into browser HTML via `Function.prototype.toString()`) so Wrangler's esbuild `keepNames` transform no longer injects `__name(...)` calls into the browser script, and added a defense-in-depth `const __name = (target) => target;` guard plus a unit test preventing regression.
+
 ## [0.6.61] - 2026-12-10
 
 ### Changed

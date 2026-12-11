@@ -43,7 +43,7 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.61';
+export const HOOK_CLIENT_VERSION = '0.6.62';
 const MANAGED_SKILL_MARKER = '<!-- agy-family: managed skill -->';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
