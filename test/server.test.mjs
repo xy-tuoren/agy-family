@@ -4798,6 +4798,13 @@ test('0% quota share supports web-only family members without consuming remainde
     },
   });
 
+  // Also register a historical device on 0%-quota web2 (zero usage in current cycle): must NOT stall family coverage!
+  await db.run(
+    `INSERT INTO member_devices (member_id, device_id, platform, client_kind, client_version, first_seen_at, last_seen_at)
+     VALUES (?, ?, 'macOS', 'cli', '0.6.5', ?, ?)`,
+    [web2.member.id, 'dev_web2_old', now - 12 * hour, now - 12 * hour],
+  );
+
   const boardReady = await (await req('/api/board?period=7d')).json();
   const gemWinReady = boardReady.summary.quotaWindows.find((w) => w.pool === 'gemini-weekly');
   assert.equal(gemWinReady.status, 'ready');

@@ -55,6 +55,46 @@ export function readJsonSafe(filePath) {
   }
 }
 
+// Keep `lock-state.json` fresh whenever ANY sync succeeds (CLI, Stop drain-pending, or /family sync),
+// recording local clock (`checkedAt`) and server clock (`serverSyncedAt`) separately so PC clock skew
+// can never let an older lock snapshot override a newer unlock from the server.
+export function writeLockStateFromSyncResult(res, { cfg, home = homedir(), now = Date.now() } = {}) {
+  if (!cfg?.url || !res?.member?.lock || typeof res.member.lock !== 'object') return false;
+  try {
+    const dir = clientConfigDir(home);
+    const lockPath = join(dir, 'lock-state.json');
+    const prev = readJsonSafe(lockPath);
+    const prevSame =
+      prev &&
+      prev.url === cfg.url &&
+      (!cfg.memberId || !prev.memberId || prev.memberId === cfg.memberId);
+    const serverSyncedAt = Number(res.syncedAt) || 0;
+    const snap = {
+      url: cfg.url,
+      memberId: res.member.id || cfg.memberId || (prevSame ? prev.memberId : null) || null,
+      role: res.member.role || (prevSame ? prev.role : null) || null,
+      checkedAt: now,
+      syncedAt: now,
+      serverSyncedAt,
+      lock: res.member.lock,
+      serverVersion: typeof res.serverVersion === 'string' ? res.serverVersion : (prevSame ? prev.serverVersion || '' : ''),
+      minClientVersion: typeof res.minClientVersion === 'string' ? res.minClientVersion : (prevSame ? prev.minClientVersion || '' : ''),
+      quotaMode: res.member.quotaMode,
+      quotaStatus: res.member.quotaStatus,
+      quotaUsedPct: res.member.quotaUsedPct,
+      poolUsedPct: res.member.poolUsedPct,
+      quotaPct: res.member.quotaPct,
+      resetAt: res.member.resetAt || res.member.lock?.until || null,
+      capStatus: res.member.capStatus,
+      capReason: res.member.capReason,
+    };
+    writeJsonAtomic(lockPath, snap, 0o600);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Resolve the invite against the board before changing credentials or sending usage.
 // Invite URLs issued by older versions do not contain a stable member ID.
 export async function joinFamilyBoard(rawInvite, { home = homedir(), now = Date.now(), fetchFn = globalThis.fetch } = {}) {

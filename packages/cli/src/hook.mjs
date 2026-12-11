@@ -33,7 +33,7 @@ import { openUrlInSystemBrowser } from './browser.mjs';
 import { readHostsRegistry, resolveHostEntry, savedBoardCredentials } from './host.mjs';
 import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { cancelPendingSync, wakePendingSync, withClientSyncLock } from './pending-sync.mjs';
-import { assertCurrentClient, clientConfigDir, joinFamilyBoard, maybeRefreshSyncBinding, expiredUsageNotice, recoveryLimitNotice, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
+import { assertCurrentClient, clientConfigDir, joinFamilyBoard, maybeRefreshSyncBinding, expiredUsageNotice, recoveryLimitNotice, pushClientSync, readJsonSafe, writeJsonAtomic, writeLockStateFromSyncResult } from './client-state.mjs';
 import {
   assessClientVersion,
   checkPreInvocationVersionReminder,
@@ -52,6 +52,9 @@ const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
 const LOCK_CHECK_TTL_LOCKED_MS = 15 * 1000;
 const LOCK_UNSUPPORTED_TTL_MS = 10 * 60 * 1000;
 const LOCK_ERROR_BACKOFF_MS = 30 * 1000;
+const LOCK_ERROR_BACKOFF_LOCKED_MS = 10 * 1000;
+const LOCK_CHECK_TIMEOUT_UNLOCKED_MS = 1800;
+const LOCK_CHECK_TIMEOUT_LOCKED_MS = 3000;
 const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 
 export const FAMILY_SKILL_MD = `---
@@ -496,10 +499,19 @@ function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
 }
 
 function resolveCurrentVersionState({ localVersion = HOOK_CLIENT_VERSION, lockSnap = null, lastRes = null } = {}) {
-  const lockCheckedAt = Number(lockSnap?.checkedAt || 0);
   const lockHasMinVer = Boolean(lockSnap && typeof lockSnap.minClientVersion === 'string');
-  const lastResAt = Math.max(Number(lastRes?.syncedAt || 0), Number(lastRes?.versionBlockedAt || 0));
-  if (lockHasMinVer && lockCheckedAt >= lastResAt) {
+  const lockServerAt = Number(lockSnap?.serverSyncedAt || 0);
+  const lastResServerAt = Math.max(Number(lastRes?.syncedAt || 0), Number(lastRes?.versionBlockedAt || 0));
+  const lockLocalAt = Number(lockSnap?.checkedAt || 0);
+  const lastResLocalAt = Number(lastRes?.localSavedAt || 0);
+  const lockIsFresher =
+    lockHasMinVer &&
+    (lockServerAt > 0 && lastResServerAt > 0
+      ? lockServerAt >= lastResServerAt
+      : lockLocalAt > 0 && lastResLocalAt > 0
+        ? lockLocalAt >= lastResLocalAt
+        : lockLocalAt >= lastResServerAt);
+  if (lockIsFresher) {
     return assessClientVersion({
       localVersion,
       serverVersion: lockSnap.serverVersion || lastRes?.serverVersion || '',
@@ -539,24 +551,38 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
     cached.url === cfg.url &&
     (!cfg.memberId || !cached.memberId || cached.memberId === cfg.memberId);
   const cachedSnap = cachedMatches ? cached : null;
-  const cachedAt = Number(cachedSnap?.checkedAt || 0);
-  const cachedSyncedAt = Number(cachedSnap?.syncedAt || 0);
-  const lastResSyncedAt = Number(lastRes?.syncedAt || 0);
+  const cachedLocalAt = Number(cachedSnap?.checkedAt || 0);
+  const cachedServerAt = Number(cachedSnap?.serverSyncedAt || 0);
+  const cachedLegacySyncedAt = Number(cachedSnap?.syncedAt || 0);
+  const lastResLocalAt = Number(lastRes?.localSavedAt || 0);
+  const lastResServerAt = Number(lastRes?.syncedAt || 0);
   const lastResLock = lastRes?.member?.lock && typeof lastRes.member.lock === 'object' ? lastRes.member.lock : null;
 
+  // Compare server timestamps against server timestamps (or local against local) so PC clock skew
+  // never lets an older cached lock override a newer unlock returned by /api/sync.
+  const isLastResNewer = Boolean(
+    lastResLock &&
+      (!cachedSnap ||
+        (lastResServerAt > 0 && cachedServerAt > 0
+          ? lastResServerAt >= cachedServerAt
+          : lastResLocalAt > 0 && cachedLocalAt > 0
+            ? lastResLocalAt >= cachedLocalAt
+            : lastResServerAt >= cachedLegacySyncedAt)),
+  );
+
   let activeSnap = cachedSnap;
-  if (lastResLock && lastResSyncedAt >= cachedSyncedAt) {
+  if (isLastResNewer) {
+    const mergedLocalAt = Math.max(cachedLocalAt, lastResLocalAt);
     activeSnap = {
       ...(cachedSnap || {}),
       url: cfg.url,
-      syncedAt: lastResSyncedAt,
-      checkedAt: Math.max(cachedAt, lastResSyncedAt),
+      syncedAt: mergedLocalAt || lastResServerAt,
+      checkedAt: mergedLocalAt || lastResServerAt,
+      serverSyncedAt: Math.max(cachedServerAt, lastResServerAt),
       lock: lastResLock,
       role: lastRes.member.role || cachedSnap?.role || null,
       serverVersion: lastRes.serverVersion || cachedSnap?.serverVersion || '',
-      ...(typeof lastRes.minClientVersion === 'string' && lastResSyncedAt >= cachedAt
-        ? { minClientVersion: lastRes.minClientVersion }
-        : {}),
+      ...(typeof lastRes.minClientVersion === 'string' ? { minClientVersion: lastRes.minClientVersion } : {}),
       quotaMode: lastRes.member.quotaMode,
       quotaStatus: lastRes.member.quotaStatus,
       quotaUsedPct: lastRes.member.quotaUsedPct,
@@ -574,14 +600,24 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
   const unsupportedAt = Number(cachedSnap?.unsupportedAt || 0);
   const errorAt = Number(cachedSnap?.errorAt || 0);
   const ttlMs = currentlyLocked ? LOCK_CHECK_TTL_LOCKED_MS : LOCK_CHECK_TTL_UNLOCKED_MS;
-  const shouldRefresh =
-    allowNetwork &&
-    now - Math.max(cachedAt, lastResSyncedAt) >= ttlMs &&
-    (!unsupportedAt || now - unsupportedAt >= LOCK_UNSUPPORTED_TTL_MS) &&
-    (!errorAt || now - errorAt >= LOCK_ERROR_BACKOFF_MS);
+  const errBackoffMs = currentlyLocked ? LOCK_ERROR_BACKOFF_LOCKED_MS : LOCK_ERROR_BACKOFF_MS;
+  // Use strictly local timestamps for TTL checks (and treat negative age from backward clock jumps as expired).
+  const latestLocalCheckAt =
+    Math.max(cachedLocalAt, lastResLocalAt) ||
+    (lastResServerAt > 0 && lastResServerAt <= now + 60_000 ? lastResServerAt : 0);
+  const localAgeMs = latestLocalCheckAt > 0 ? now - latestLocalCheckAt : Infinity;
+  const ttlExpired = localAgeMs < 0 || localAgeMs >= ttlMs;
+  const unsupportedExpired = !unsupportedAt || now < unsupportedAt || now - unsupportedAt >= LOCK_UNSUPPORTED_TTL_MS;
+  const errorExpired = !errorAt || now < errorAt || now - errorAt >= errBackoffMs;
+  const shouldRefresh = allowNetwork && ttlExpired && unsupportedExpired && errorExpired;
 
   if (shouldRefresh) {
-    const res = await fetchMemberLockStatus({ url: cfg.url, token: cfg.token, fetchFn, timeoutMs: 1200 });
+    const res = await fetchMemberLockStatus({
+      url: cfg.url,
+      token: cfg.token,
+      fetchFn,
+      timeoutMs: currentlyLocked ? LOCK_CHECK_TIMEOUT_LOCKED_MS : LOCK_CHECK_TIMEOUT_UNLOCKED_MS,
+    });
     if (res.ok && res.data?.lock) {
       const nextSnap = {
         url: cfg.url,
@@ -589,6 +625,7 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
         role: res.data.role || cachedSnap?.role || null,
         checkedAt: now,
         syncedAt: now,
+        serverSyncedAt: Number(res.data.checkedAt) || 0,
         lock: res.data.lock,
         serverVersion: typeof res.data.serverVersion === 'string' ? res.data.serverVersion : '',
         minClientVersion: typeof res.data.minClientVersion === 'string' ? res.data.minClientVersion : '',
@@ -797,27 +834,11 @@ export async function handlePreInvocation(
   const reminderPath = join(clientConfigDir(home), 'last-reminder.json');
   const lockStatePath = join(clientConfigDir(home), 'lock-state.json');
 
-  // For subsequent invocations within an active turn (invocationNum > 0), only enforce hard locks
-  // (using cached lock state, refreshing at most once per minute to stop runaway multi-step loops).
+  // Only enforce locks & version gate at clean turn boundaries (`invocationNum === 0`).
+  // Terminating mid-turn (`invocationNum > 0`, between tool_call/tool_result and the closing
+  // assistant reply) leaves the trajectory unclosed and causes Antigravity Desktop IDE (especially
+  // Turbo mode) to auto-retry 20+ consecutive Error steps until the conversation breaks permanently.
   if (typeof payload.invocationNum === 'number' && payload.invocationNum !== 0) {
-    const cfg = readJsonSafe(cfgPath);
-    if (!cfg?.url || !cfg?.token) return {};
-    const lastRes = readJsonSafe(lastResPath);
-    const lockSnap = await resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork: true });
-    if (doesLockApplyToModel(lockSnap?.lock, payload.modelName, now)) {
-      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
-      if (!personal) {
-        return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
-      }
-      return {};
-    }
-    const verInfo = resolveCurrentVersionState({ localVersion: HOOK_CLIENT_VERSION, lockSnap, lastRes });
-    if (verInfo.level === 'blocked' && !isManagerRole({ lockSnap, lastRes, cfg })) {
-      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
-      if (!personal) {
-        return buildLockBlockedResponse(formatVersionBlockedMessage({ versionInfo: verInfo, cfg }));
-      }
-    }
     return {};
   }
 
@@ -1247,28 +1268,9 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
     throw err;
   }
   assertCurrentClient(cfg, home);
-  writeJsonAtomic(lastResPath, res, 0o600);
-  if (res?.member?.lock && typeof res.member.lock === 'object') {
-    writeJsonAtomic(
-      join(dir, 'lock-state.json'),
-      {
-        url: cfg.url,
-        memberId: res.member.id || cfg.memberId || null,
-        checkedAt: Number(res.syncedAt) || Date.now(),
-        syncedAt: Number(res.syncedAt) || Date.now(),
-        lock: res.member.lock,
-        quotaMode: res.member.quotaMode,
-        quotaStatus: res.member.quotaStatus,
-        quotaUsedPct: res.member.quotaUsedPct,
-        poolUsedPct: res.member.poolUsedPct,
-        quotaPct: res.member.quotaPct,
-        resetAt: res.member.resetAt || res.member.lock?.until || null,
-        capStatus: res.member.capStatus,
-        capReason: res.member.capReason,
-      },
-      0o600,
-    );
-  }
+  const localSavedAt = Date.now();
+  writeJsonAtomic(lastResPath, { ...res, localSavedAt }, 0o600);
+  writeLockStateFromSyncResult(res, { cfg, home, now: localSavedAt });
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
   if (res.usageSyncComplete) noteAutoSyncCompleted({ home });
 

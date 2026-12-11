@@ -379,10 +379,9 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
     assert.equal(rBlk1.terminationBehavior, 'terminate', 'Regular member below minClientVersion must be hard-blocked');
     assert.match(rBlk1.injectSteps[0].errorMessage.userMessage, /已拦截.*v9\.5\.0.*agy-family update/);
 
-    // Mid-turn invocation (invocationNum > 0) is also hard-blocked!
+    // Mid-turn invocation (invocationNum > 0) passes through so active tool loops can close cleanly!
     const rBlkMid = await handlePreInvocation({ invocationNum: 1, lastUserInput: 'ping' }, { home, fetchFn: offlineFetch, now: tBlocked + 5_000 });
-    assert.equal(rBlkMid.terminationBehavior, 'terminate');
-    assert.match(rBlkMid.injectSteps[0].errorMessage.userMessage, /v9\.5\.0/);
+    assert.deepEqual(rBlkMid, {});
 
     // Personal (non-family) Google account passes through even when below minClientVersion!
     writeFileSync(
@@ -569,12 +568,13 @@ test('PreInvocation client lock enforcement across IDE, Antigravity 2.0 App, and
       assert.match(errMsg, /3h59m 后自动恢复/, `${label} must show auto-unlock countdown`);
     }
 
-    // 3. Mid-turn runaway loop (invocationNum > 0) is also terminated while locked!
-    const midBlocked = await handlePreInvocation(
+    // 3. Mid-turn follow-up calls (invocationNum > 0) pass through cleanly so active tool-call
+    //    trajectories can close without triggering Antigravity Turbo 20+ consecutive Error loops.
+    const midPass = await handlePreInvocation(
       { invocationNum: 4, lastUserInput: 'Refactor module', userEmail: 'bob@gmail.com', transcriptPath: '/u/.gemini/antigravity-cli/brain/3/transcript.jsonl' },
       { home, fetchFn: appFetch, now: clock + 2_000 },
     );
-    assert.equal(midBlocked.terminationBehavior, 'terminate');
+    assert.deepEqual(midPass, {});
 
     // 4. Bare /family slash command ALWAYS works even while locked!
     const slashRes = await handlePreInvocation(
@@ -916,4 +916,117 @@ test('openUrlInSystemBrowser fixes Windows PowerShell URL launch and /family ope
   assert.equal(linkOnlyRes.terminationBehavior, 'terminate');
   assert.equal(openedUrls.length, 0, '--link must not launch system browser');
   assert.match(linkOnlyRes.injectSteps[0].errorMessage.userMessage, /一次性免密登录链接/);
+});
+
+test('lock-state cache resists local/server clock skew and syncs unlock immediately via writeLockStateFromSyncResult', async (t) => {
+  const { writeLockStateFromSyncResult } = await import('../packages/cli/src/client-state.mjs');
+  const home = mkdtempSync(join(tmpdir(), 'agf-lock-skew-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cfgDir = clientConfigDir(home);
+  mkdirSync(cfgDir, { recursive: true });
+  const cfg = { url: 'https://skew.example.com', token: 'tok_1', memberId: 'mem_1' };
+  writeFileSync(join(cfgDir, 'client.json'), JSON.stringify(cfg));
+
+  // Simulate Windows PC clock 3 hours AHEAD of UTC server clock when the old 101% lock was cached
+  const serverT1 = Date.UTC(2026, 11, 11, 11, 9, 0);
+  const localT1 = serverT1 + 3 * 3_600_000;
+  writeFileSync(
+    join(cfgDir, 'lock-state.json'),
+    JSON.stringify({
+      url: cfg.url,
+      memberId: cfg.memberId,
+      checkedAt: localT1,
+      syncedAt: localT1,
+      serverSyncedAt: serverT1,
+      quotaMode: 'subscription',
+      quotaPct: 50,
+      poolUsedPct: 50.5,
+      quotaUsedPct: 101,
+      lock: { locked: true, source: 'auto-quota', mode: 'auto', lockedPools: ['gemini'] },
+    }),
+  );
+
+  // 2 hours later, server unlocked the member (serverT2 < localT1 due to +3h PC clock skew!)
+  const serverT2 = serverT1 + 2 * 3_600_000;
+  const localT2 = serverT2 + 3 * 3_600_000;
+  const syncRes = {
+    ok: true,
+    syncedAt: serverT2,
+    serverVersion: '0.7.3',
+    minClientVersion: '0.6.58',
+    member: {
+      id: cfg.memberId,
+      role: 'member',
+      quotaMode: 'subscription',
+      quotaPct: 100,
+      poolUsedPct: 52.5,
+      quotaUsedPct: 52.5,
+      lock: { locked: false, source: 'exempt', mode: 'unlocked' },
+    },
+  };
+
+  // Even BEFORE writeLockStateFromSyncResult runs, last-result.json with newer serverSyncedAt beats stale lock-state.json
+  // even if /api/member/status fails over a slow proxy!
+  writeFileSync(join(cfgDir, 'last-result.json'), JSON.stringify({ ...syncRes, localSavedAt: localT2 }));
+  const passEvenOffline = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'hello', modelName: 'gemini-4-hydrogen' },
+    {
+      home,
+      now: localT2 + 2_000,
+      fetchFn: async () => {
+        throw new Error('proxy timeout');
+      },
+    },
+  );
+  assert.deepEqual(passEvenOffline, {}, 'newer server sync unlock must immediately beat older cached 101% lock despite +3h PC clock skew');
+
+  // writeLockStateFromSyncResult also keeps lock-state.json in sync with serverSyncedAt & role
+  assert.equal(writeLockStateFromSyncResult(syncRes, { cfg, home, now: localT2 }), true);
+  const savedLock = JSON.parse(readFileSync(join(cfgDir, 'lock-state.json'), 'utf8'));
+  assert.equal(savedLock.lock.locked, false);
+  assert.equal(savedLock.serverSyncedAt, serverT2);
+  assert.equal(savedLock.checkedAt, localT2);
+  assert.equal(savedLock.quotaPct, 100);
+
+  // If local clock is BEHIND server clock (so last-result.json syncedAt is in the "future" relative to local `now`),
+  // TTL refresh must still fire instead of freezing on negative age!
+  writeFileSync(
+    join(cfgDir, 'lock-state.json'),
+    JSON.stringify({
+      url: cfg.url,
+      memberId: cfg.memberId,
+      checkedAt: serverT1 - 60_000,
+      syncedAt: serverT1 - 60_000,
+      serverSyncedAt: serverT1,
+      lock: { locked: true, source: 'auto-quota', mode: 'auto' },
+    }),
+  );
+  writeFileSync(
+    join(cfgDir, 'last-result.json'),
+    JSON.stringify({
+      ok: true,
+      syncedAt: serverT1 + 3_600_000, // server clock appears 1h ahead of local `now`
+      member: { id: cfg.memberId, lock: { locked: true, source: 'auto-quota', mode: 'auto' } },
+    }),
+  );
+  let statusFetched = 0;
+  const passBehindClock = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'hello', modelName: 'gemini-4-hydrogen' },
+    {
+      home,
+      now: serverT1,
+      fetchFn: async () => {
+        statusFetched++;
+        return Response.json({
+          ok: true,
+          checkedAt: serverT1 + 3_600_000,
+          memberId: cfg.memberId,
+          role: 'member',
+          lock: { locked: false, source: 'exempt', mode: 'unlocked' },
+        });
+      },
+    },
+  );
+  assert.equal(statusFetched, 1, 'behind-UTC local clock must still refresh /api/member/status instead of freezing TTL');
+  assert.deepEqual(passBehindClock, {});
 });

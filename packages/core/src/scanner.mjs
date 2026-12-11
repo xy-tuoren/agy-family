@@ -12,15 +12,16 @@ import { loadSqliteAsync } from './quiet-sqlite-warning.mjs';
 import { isHostedUsageSource } from './usage-sources.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
 
-// Version 5 records stable metadata fingerprints for recognizing migrated and forked steps.
-export const SCAN_CACHE_VERSION = 5;
+// Version 6 adds context compaction / summarization steps (`step_type = 23`) on top of v5 metadata fingerprints.
+export const SCAN_CACHE_VERSION = 6;
 
-// Include completed (3), context-compacted/cleared (5), cancelled (6), and error-with-usage (7) turns.
+// Include main model turns (`step_type = 15`) and context compaction/summarization LLM calls (`step_type = 23`)
+// across completed (3), context-compacted/cleared (5), cancelled (6), and error-with-usage (7) statuses.
 // Antigravity transitions older completed turns from status=3 -> status=5 during automatic context
 // compaction while keeping their exact billed usage metadata intact; excluding status=5 both drops
 // historical usage and causes false bucket-rollback / odometer-shrink alarms.
 const STEP_USAGE_SQL =
-  'SELECT metadata FROM steps WHERE step_type = 15 AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
+  'SELECT metadata FROM steps WHERE step_type IN (15, 23) AND status IN (3, 5, 6, 7) AND metadata IS NOT NULL';
 
 export function defaultConversationRoots(home = homedir(), {
   platform = process.platform, env = home === homedir() ? process.env : {}, onDiscoveryError = () => {},

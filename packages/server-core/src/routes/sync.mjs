@@ -1164,6 +1164,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       member: {
         id: member.id,
         name: member.name,
+        role: member.role === 'manager' ? 'manager' : 'member',
         expectedEmailHash,
         accountBound: Boolean(expectedEmailHash),
         accountStatus,

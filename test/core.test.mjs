@@ -1369,17 +1369,18 @@ test('scanner retains compacted (status=5), cancelled (6), and error (7) steps a
     assert.equal(s1.nextCache[dbPath].v, SCAN_CACHE_VERSION);
 
     // Simulate Antigravity automatic context compaction flipping oldest step from status=3 -> status=5,
-    // plus cancelled (6) and error-with-usage (7) turns.
+    // plus cancelled (6), error-with-usage (7), and context-compaction summary LLM calls (step_type=23).
     db.prepare('UPDATE steps SET status = 5 WHERE id = 1').run();
     ins.run(15, 6, makeStepMetadata({ tsMs: hour + 240_000, modelEnum: 1530, input: 40_000, output: 4_000, cacheRead: 100_000 }));
     ins.run(15, 7, makeStepMetadata({ tsMs: hour + 300_000, modelEnum: 1530, input: 20_000, output: 2_000, cacheRead: 50_000 }));
+    ins.run(23, 3, makeStepMetadata({ tsMs: hour + 360_000, modelEnum: 1530, input: 10_000, output: 1_000, cacheRead: 25_000 }));
 
     const s2 = await scanLocalUsage({ home: temporary, fileCache: s1.nextCache });
-    assert.equal(s2.entries.length, 4, 'compacted status=5 plus status=6/7 billed steps must all be retained');
-    assert.equal(s2.odometer.allTimeSteps, 4);
+    assert.equal(s2.entries.length, 5, 'compacted status=5, status=6/7, and step_type=23 summary steps must all be retained');
+    assert.equal(s2.odometer.allTimeSteps, 5);
     assert.equal(
       s2.odometer.allTimeTokens,
-      100_000 + 10_000 + 500_000 + 80_000 + 8_000 + 400_000 + 40_000 + 4_000 + 100_000 + 20_000 + 2_000 + 50_000,
+      100_000 + 10_000 + 500_000 + 80_000 + 8_000 + 400_000 + 40_000 + 4_000 + 100_000 + 20_000 + 2_000 + 50_000 + 10_000 + 1_000 + 25_000,
     );
 
     // Legacy scan-cache entry (missing `v`) MUST be invalidated and rescanned even when stat matches
@@ -1388,7 +1389,7 @@ test('scanner retains compacted (status=5), cancelled (6), and error (7) steps a
     const s3 = await scanLocalUsage({ home: temporary, fileCache: { [dbPath]: legacyEntry } });
     assert.equal(s3.cachedDbs, 0, 'legacy scan-cache without schema version must not serve stale entries');
     assert.equal(s3.scannedDbs, 1);
-    assert.equal(s3.entries.length, 4);
+    assert.equal(s3.entries.length, 5);
   } finally {
     db.close();
     rmSync(temporary, { recursive: true, force: true });
