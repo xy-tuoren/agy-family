@@ -156,11 +156,50 @@ export const STYLES_BASE = `  :root {
     background: var(--surface-card);
     color: var(--ink);
   }
+  .version-pill.has-update {
+    gap: 5px;
+    padding: 0 8px;
+    background: var(--primary-soft);
+    border-color: color-mix(in srgb, var(--primary) 34%, var(--hairline));
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .version-pill.has-update:hover {
+    background: color-mix(in srgb, var(--primary) 18%, var(--surface-card));
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .ver-update-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+    flex-shrink: 0;
+  }
   .sidebar-ver {
+    display: block;
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    padding: 4px 6px;
     font-size: 11px;
     color: var(--muted);
     text-align: center;
     margin-top: 8px;
+    cursor: pointer;
+    transition: color .14s ease, background .14s ease, border-color .14s ease;
+  }
+  .sidebar-ver:hover {
+    color: var(--ink);
+    background: var(--hover);
+  }
+  .sidebar-ver.has-update {
+    color: var(--primary);
+    background: var(--primary-soft);
+    border-color: color-mix(in srgb, var(--primary) 32%, var(--hairline));
+    font-weight: 600;
   }
   .sync-pill {
     display: inline-flex;

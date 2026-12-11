@@ -15,6 +15,7 @@ import {
 import { handleAdminRoute } from './routes/admin.mjs';
 import { createAuthHelpers, handleAuthRoute } from './routes/auth.mjs';
 import { handleSyncRoute } from './routes/sync.mjs';
+import { checkLatestRelease } from './release-check.mjs';
 import { ensureSchema } from './schema.mjs';
 import {
   buildBoardCsv,
@@ -37,6 +38,7 @@ export function createApp({
   publicBaseUrl = '',
   envDefaults = {},
   runtime = 'node',
+  serverVersion = SERVER_VERSION,
   fetchFn = globalThis.fetch,
   nowFn = () => Date.now(),
   autoMigrate = true,
@@ -44,7 +46,7 @@ export function createApp({
 } = {}) {
   let migrated = false;
   const auth = createAuthHelpers({ db, adminKey, publicBaseUrl, authRateLimit });
-  const ctx = { db, adminKey, publicBaseUrl, envDefaults, runtime, fetchFn, auth };
+  const ctx = { db, adminKey, publicBaseUrl, envDefaults, runtime, serverVersion, fetchFn, auth };
 
   async function initIfNeeded() {
     if (autoMigrate && !migrated) {
@@ -81,7 +83,40 @@ export function createApp({
     const handleRequest = async () => {
       // Health check
       if (request.method === 'GET' && path === '/health') {
-        return jsonRes({ ok: true, version: SERVER_VERSION, runtime, time: now });
+        return jsonRes({ ok: true, version: serverVersion, runtime, time: now });
+      }
+
+      // Lightweight isolate-cached latest release check (zero D1 writes)
+      if (request.method === 'GET' && path === '/api/release/latest') {
+        const settings = await loadSettings(db, envDefaults);
+        const access = await auth.requireBoardAccess(request, url, settings, now);
+        if (!access.ok) return access.response;
+        const force = url.searchParams.get('force') === '1' && Boolean(access.viewer?.isAdmin);
+        const rel = await checkLatestRelease({
+          currentVersion: serverVersion,
+          fetchFn,
+          now,
+          force,
+          disabled: Boolean(envDefaults.disableUpdateCheck),
+        });
+        const isAdmin = Boolean(access.viewer?.isAdmin);
+        const hookUrl = isAdmin ? String(settings.deployHookUrl || '').trim() : '';
+        let deployHookHost = '';
+        if (hookUrl) {
+          try {
+            deployHookHost = new URL(hookUrl).hostname;
+          } catch {}
+        }
+        return jsonRes(
+          {
+            ...rel,
+            runtime,
+            ...(isAdmin ? { deployHookConfigured: Boolean(hookUrl), deployHookHost } : {}),
+          },
+          200,
+          {},
+          { allowCors: settings.boardAccessMode !== 'cli-only' },
+        );
       }
 
       // Favicon (SVG icon served at both /favicon.svg and /favicon.ico)
@@ -122,7 +157,7 @@ export function createApp({
           ? url.searchParams.get('source')
           : 'all';
         const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
-        const payload = { ...board, serverVersion: SERVER_VERSION, viewer: access.viewer };
+        const payload = { ...board, serverVersion, viewer: access.viewer };
         const effectiveMinClientVersion = resolveEffectiveMinClientVersion(settings.minClientVersion);
         if (effectiveMinClientVersion && access.viewer.authenticated && (access.viewer.isAdmin || access.viewer.memberId)) {
           const reports = await deviceVersionReports(db, effectiveMinClientVersion, access.viewer.isAdmin ? null : access.viewer.memberId);

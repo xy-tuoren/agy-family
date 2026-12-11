@@ -223,6 +223,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maskPublicIp: true,
   minClientVersion: '',
   overQuotaAction: 'notify',
+  deployHookUrl: '',
+  deployHookToken: '',
 });
 
 export async function ensureSchema(db) {

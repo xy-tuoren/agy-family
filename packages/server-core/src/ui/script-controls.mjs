@@ -7,7 +7,7 @@ let activeCustomFocusIdx = -1;
 let confirmResolver = null;
 
 function syncModalScrollLock() {
-  const anyOpen = Boolean(document.querySelector('#adminOverlay.open, #guideOverlay.open, #confirmOverlay.open'));
+  const anyOpen = Boolean(document.querySelector('#adminOverlay.open, #guideOverlay.open, #upgradeOverlay.open, #confirmOverlay.open'));
   document.documentElement.classList.toggle('modal-open', anyOpen);
   document.body.classList.toggle('modal-open', anyOpen);
 }
@@ -1153,8 +1153,100 @@ function openGuideModal() {
   document.getElementById('guideOverlay').classList.add('open');
   syncModalScrollLock();
 }
+function openUpgradeModal() {
+  renderUpgradeModal();
+  document.getElementById('upgradeOverlay').classList.add('open');
+  syncModalScrollLock();
+  if (!releaseCheckInfo || (hasAdminAuth() && releaseCheckInfo.deployHookConfigured === undefined)) {
+    fetchLatestReleaseInfo();
+  }
+}
+function closeUpgradeModal() {
+  document.getElementById('upgradeOverlay').classList.remove('open');
+  syncModalScrollLock();
+}
 document.getElementById('guideBtn').addEventListener('click', openGuideModal);
-document.getElementById('boardVersionBadge')?.addEventListener('click', openGuideModal);
+document.getElementById('boardVersionBadge')?.addEventListener('click', openUpgradeModal);
+document.getElementById('adminSidebarVersion')?.addEventListener('click', openUpgradeModal);
+document.getElementById('closeUpgrade')?.addEventListener('click', closeUpgradeModal);
+document.getElementById('upgradeOverlay')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeUpgradeModal();
+});
+document.getElementById('upgradeBody')?.addEventListener('click', async (e) => {
+  const recheckBtn = e.target.closest('#recheckReleaseBtn');
+  if (recheckBtn) {
+    await withBtnLoading(recheckBtn, async () => {
+      const res = await fetchLatestReleaseInfo({ force: hasAdminAuth() });
+      if (!res || !res.ok) {
+        showToast(lang === 'zh' ? '暂时无法连接 npm / GitHub 检查版本' : 'Could not reach npm / GitHub', 'err');
+      } else if (res.hasUpdate) {
+        showToast(lang === 'zh' ? '发现新版本 v' + res.latestVersion : 'Update available: v' + res.latestVersion);
+      } else {
+        showToast(lang === 'zh' ? '当前已是最新版本 v' + res.currentVersion : 'Already up to date: v' + res.currentVersion);
+      }
+    });
+    return;
+  }
+  const triggerBtn = e.target.closest('#triggerServerUpgradeBtn');
+  if (triggerBtn) {
+    const curVer = String(boardServerVersion || adminServerVersion || releaseCheckInfo?.currentVersion || '0.7.1').replace(/^v/i, '').trim();
+    const ok = await showConfirmDialog({
+      title: lang === 'zh' ? '触发云端更新部署' : 'Trigger Cloud Upgrade',
+      message: lang === 'zh'
+        ? '确定通过已配置的 Deploy Hook 触发云端重新构建部署吗？部署期间原有数据、成员和密钥都会完整保留。'
+        : 'Trigger a cloud redeploy via your configured Deploy Hook? All data, members, and keys stay intact.',
+      confirmText: lang === 'zh' ? '确认触发部署' : 'Deploy now',
+    });
+    if (!ok) return;
+    await withBtnLoading(triggerBtn, async () => {
+      try {
+        const res = await adminReq('/api/admin/upgrade', { method: 'POST', body: '{}' });
+        upgradePollState = {
+          phase: 'running',
+          msg: lang === 'zh'
+            ? '已触发云端构建部署（' + (res.targetHost || 'Webhook') + '），正在监听新版本上线…'
+            : 'Deploy triggered (' + (res.targetHost || 'Webhook') + '), waiting for the new version to come online…',
+        };
+        renderUpgradeModal();
+        startUpgradeHealthPoll(curVer);
+      } catch (err) {
+        upgradePollState = { phase: 'err', msg: err.message || (lang === 'zh' ? '触发失败' : 'Trigger failed') };
+        renderUpgradeModal();
+      }
+    });
+    return;
+  }
+  if (e.target.closest('#reloadAfterUpgradeBtn')) {
+    location.reload();
+    return;
+  }
+  if (e.target.closest('#jumpDeployHookBtn')) {
+    closeUpgradeModal();
+    pendingAdminTab = 'rules';
+    document.getElementById('adminBtn')?.click();
+    setTimeout(() => {
+      if (hasAdminAuth()) {
+        const adv = document.getElementById('advancedRulesDetails');
+        if (adv) adv.open = true;
+        const inp = document.getElementById('setDeployHookUrl');
+        if (inp) {
+          inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inp.focus();
+        }
+      }
+    }, 320);
+  }
+});
+document.getElementById('clearDeployHookTokenBtn')?.addEventListener('click', () => {
+  pendingClearDeployHookToken = true;
+  const inp = document.getElementById('setDeployHookToken');
+  if (inp) {
+    inp.value = '';
+    inp.placeholder = lang === 'zh' ? '将在点击“保存配置”后清除已存 Token' : 'Will clear saved token on Save';
+  }
+  const btn = document.getElementById('clearDeployHookTokenBtn');
+  if (btn) btn.style.display = 'none';
+});
 document.getElementById('closeGuide').addEventListener('click', () => {
   document.getElementById('guideOverlay').classList.remove('open');
   syncModalScrollLock();
@@ -1317,8 +1409,33 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
           boardViewKey: nextViewKey,
           minClientVersion: (document.getElementById('setMinClientVer')?.value || '').trim(),
+          deployHookUrl: (document.getElementById('setDeployHookUrl')?.value || '').trim(),
+          ...(pendingClearDeployHookToken
+            ? { clearDeployHookToken: true }
+            : (document.getElementById('setDeployHookToken')?.value || '').trim()
+              ? { deployHookToken: document.getElementById('setDeployHookToken').value.trim() }
+              : {}),
         }),
       });
+      pendingClearDeployHookToken = false;
+      const dhTokInput = document.getElementById('setDeployHookToken');
+      if (dhTokInput) {
+        dhTokInput.value = '';
+        dhTokInput.placeholder = saveRes?.settings?.deployHookTokenConfigured
+          ? (lang === 'zh' ? '已保存 Token（留空保持不变，填新值可覆盖）' : 'Token saved (leave blank to keep)')
+          : (lang === 'zh' ? '留空不传（若 Hook 需要 Bearer Token 再填）' : 'Optional Bearer token');
+      }
+      const dhClrBtn = document.getElementById('clearDeployHookTokenBtn');
+      if (dhClrBtn) dhClrBtn.style.display = saveRes?.settings?.deployHookTokenConfigured ? 'inline-flex' : 'none';
+      if (releaseCheckInfo && saveRes?.settings) {
+        const savedHook = String(saveRes.settings.deployHookUrl || '').trim();
+        releaseCheckInfo.deployHookConfigured = Boolean(savedHook);
+        try {
+          releaseCheckInfo.deployHookHost = savedHook ? new URL(savedHook).hostname : '';
+        } catch {
+          releaseCheckInfo.deployHookHost = '';
+        }
+      }
       const minVerInput = document.getElementById('setMinClientVer');
       if (minVerInput && saveRes?.settings) {
         minVerInput.value = saveRes.settings.minClientVersion || '';

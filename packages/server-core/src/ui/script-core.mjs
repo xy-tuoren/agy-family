@@ -183,6 +183,11 @@ let adminCustomPricing = {};
 let adminServerVersion = '';
 let adminClientVersionOptions = [];
 let boardServerVersion = '';
+let releaseCheckInfo = null;
+let releaseCheckDone = false;
+let upgradePollTimer = null;
+let upgradePollState = null;
+let pendingClearDeployHookToken = false;
 let editingPriceId = '';
 function compareSemver(a, b) {
   const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -493,22 +498,258 @@ function applyI18n() {
   updateAdminHeaderTitle();
   syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.7.1');
   renderGuideBody();
+  if (document.getElementById('upgradeOverlay')?.classList.contains('open')) {
+    renderUpgradeModal();
+  }
+  const uTitle = document.getElementById('upgradeModalTitle');
+  if (uTitle) uTitle.textContent = lang === 'zh' ? '版本与更新' : 'Version & Updates';
+  const dhUrlLbl = document.getElementById('deployHookUrlLbl');
+  if (dhUrlLbl) dhUrlLbl.textContent = lang === 'zh' ? '一键云端部署 Hook URL（选填 · 仅 HTTPS）' : 'One-click Deploy Hook URL (optional · HTTPS only)';
+  const dhHint = document.getElementById('deployHookHint');
+  if (dhHint) dhHint.textContent = lang === 'zh'
+    ? '支持 Cloudflare Workers Builds Deploy Hook、Docker Watchtower / Coolify / Portainer 等 Webhook；配置后点击左上角版本号即可一键触发更新部署。'
+    : 'Supports Cloudflare Workers Builds Deploy Hook, Docker Watchtower / Coolify / Portainer webhooks. Once configured, click the version badge to trigger cloud upgrades.';
+  const dhTokLbl = document.getElementById('deployHookTokenLbl');
+  if (dhTokLbl) dhTokLbl.textContent = lang === 'zh' ? 'Deploy Hook Bearer Token（选填 · 仅服务端保存）' : 'Deploy Hook Bearer Token (optional · stored server-side only)';
+  const dhClrBtn = document.getElementById('clearDeployHookTokenBtn');
+  if (dhClrBtn) dhClrBtn.textContent = lang === 'zh' ? '清除已存 Token' : 'Clear saved token';
+}
+
+function getEffectiveUpdateState(cleanCur) {
+  const latest = String(releaseCheckInfo?.latestVersion || '').replace(/^v/i, '').trim();
+  const hasUpdate = Boolean(releaseCheckInfo?.hasUpdate && latest && compareSemver(latest, cleanCur) > 0);
+  return { latest: latest || cleanCur, hasUpdate };
 }
 
 function syncDisplayedVersion(ver) {
   const clean = String(ver || '').replace(/^v/i, '').trim() || '0.7.1';
+  const { latest, hasUpdate } = getEffectiveUpdateState(clean);
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
-    badge.textContent = 'v' + clean;
-    badge.title = lang === 'zh'
-      ? '当前版本 v' + clean + ' · 点击查看成员更新方式'
-      : 'Current version v' + clean + ' · Click for upgrade guide';
+    badge.classList.toggle('has-update', hasUpdate);
+    if (hasUpdate) {
+      badge.innerHTML = '<span class="ver-update-dot" aria-hidden="true"></span><span>v' + esc(clean) + ' → v' + esc(latest) + '</span>';
+      badge.title = lang === 'zh'
+        ? '发现新版本 v' + latest + ' · 点击查看并更新部署'
+        : 'Update available: v' + latest + ' · Click to upgrade';
+    } else {
+      badge.textContent = 'v' + clean;
+      badge.title = lang === 'zh'
+        ? '当前版本 v' + clean + ' · 点击检查更新'
+        : 'Current version v' + clean + ' · Click to check updates';
+    }
   }
   const foot = document.getElementById('footerVersion');
   if (foot) foot.textContent = 'agy-family v' + clean + ' · MIT';
   const sideVer = document.getElementById('adminSidebarVersion');
-  if (sideVer) sideVer.textContent = (lang === 'zh' ? '当前版本 v' : 'Version v') + clean;
+  if (sideVer) {
+    sideVer.classList.toggle('has-update', hasUpdate);
+    sideVer.textContent = hasUpdate
+      ? (lang === 'zh' ? 'v' + clean + ' · 新版 v' + latest : 'v' + clean + ' → v' + latest)
+      : (lang === 'zh' ? '当前版本 v' : 'Version v') + clean;
+  }
   if (typeof syncMinClientVerUi === 'function') syncMinClientVerUi();
+}
+
+async function fetchLatestReleaseInfo(opts) {
+  const force = Boolean(opts && opts.force);
+  const headers = {};
+  if (urlKey) headers['X-Board-Key'] = urlKey;
+  if (adminKey) headers['X-Admin-Key'] = adminKey;
+  try {
+    const res = await fetch('/api/release/latest' + (force ? '?force=1' : ''), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    releaseCheckInfo = data;
+    syncDisplayedVersion(data.currentVersion || boardServerVersion || adminServerVersion || '0.7.1');
+    if (document.getElementById('upgradeOverlay')?.classList.contains('open')) {
+      renderUpgradeModal();
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function stopUpgradeHealthPoll() {
+  if (upgradePollTimer) {
+    clearTimeout(upgradePollTimer);
+    upgradePollTimer = null;
+  }
+}
+
+function startUpgradeHealthPoll(prevVer) {
+  stopUpgradeHealthPoll();
+  let attempts = 0;
+  const maxAttempts = 36;
+  const pollOnce = async () => {
+    attempts += 1;
+    try {
+      const r = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
+      if (r.ok) {
+        const d = await r.json();
+        const nextVer = String(d?.version || '').replace(/^v/i, '').trim();
+        if (nextVer && compareSemver(nextVer, prevVer) > 0) {
+          stopUpgradeHealthPoll();
+          boardServerVersion = nextVer;
+          if (releaseCheckInfo) {
+            releaseCheckInfo.currentVersion = nextVer;
+            releaseCheckInfo.hasUpdate = Boolean(
+              releaseCheckInfo.latestVersion && compareSemver(releaseCheckInfo.latestVersion, nextVer) > 0,
+            );
+          }
+          upgradePollState = { phase: 'done', newVersion: nextVer, msg: '' };
+          syncDisplayedVersion(nextVer);
+          if (document.getElementById('upgradeOverlay')?.classList.contains('open')) {
+            renderUpgradeModal();
+          }
+          showToast(lang === 'zh' ? '看板已更新至 v' + nextVer : 'Board upgraded to v' + nextVer);
+          return;
+        }
+      }
+    } catch {}
+    if (attempts >= maxAttempts) {
+      stopUpgradeHealthPoll();
+      upgradePollState = {
+        phase: 'err',
+        msg: lang === 'zh'
+          ? '部署已触发，但等待 3 分钟尚未检测到新版本号上线，请到 Cloudflare / Docker 构建日志确认或稍后刷新页面。'
+          : 'Deploy triggered, but no newer version appeared after 3 minutes. Check build logs or refresh later.',
+      };
+      if (document.getElementById('upgradeOverlay')?.classList.contains('open')) {
+        renderUpgradeModal();
+      }
+      return;
+    }
+    upgradePollTimer = setTimeout(pollOnce, 5000);
+  };
+  upgradePollTimer = setTimeout(pollOnce, 5000);
+}
+
+function renderUpgradeModal() {
+  const el = document.getElementById('upgradeBody');
+  if (!el) return;
+  const curVer = String(boardServerVersion || adminServerVersion || releaseCheckInfo?.currentVersion || '0.7.1').replace(/^v/i, '').trim();
+  const { latest, hasUpdate } = getEffectiveUpdateState(curVer);
+  const relUrl = String(releaseCheckInfo?.releaseUrl || 'https://github.com/xy-tuoren/agy-family/releases');
+  const safeRelUrl = relUrl.startsWith('https://github.com/') ? relUrl : 'https://github.com/xy-tuoren/agy-family/releases';
+  const checkedTxt = releaseCheckInfo?.checkedAt
+    ? (lang === 'zh' ? '上次检查 ' : 'Checked ') + fmtAgo(releaseCheckInfo.checkedAt)
+    : (lang === 'zh' ? '正在检查最新版本…' : 'Checking latest release…');
+  const hookReady = Boolean(hasAdminAuth() && releaseCheckInfo?.deployHookConfigured);
+  const hookHost = String(releaseCheckInfo?.deployHookHost || '');
+  const serverCmd = 'agy-family update --server';
+  const cliCmd = 'agy-family update';
+  const aiPrompt = lang === 'zh'
+    ? '请帮我在本机终端运行 agy-family update --server，把 agy-family CLI 和云端面板一起升级到最新版本。'
+    : 'Please run agy-family update --server in my terminal to upgrade both agy-family CLI and my hosted board to the latest version.';
+
+  let heroCls = 'upg-hero';
+  let verLineHtml = '';
+  if (hasUpdate) {
+    heroCls += ' is-update';
+    verLineHtml =
+      '<span class="mono">v' + esc(curVer) + '</span>' +
+      '<span class="upg-ver-arrow">→</span>' +
+      '<span class="mono upg-ver-new">v' + esc(latest) + '</span>' +
+      '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? '发现新版本' : 'Update available') + '</span>';
+  } else if (releaseCheckInfo && releaseCheckInfo.ok) {
+    heroCls += ' is-latest';
+    verLineHtml =
+      '<span class="mono">v' + esc(curVer) + '</span>' +
+      '<span class="ntag ntag-good">' + esc(lang === 'zh' ? '已是最新' : 'Up to date') + '</span>';
+  } else {
+    verLineHtml = '<span class="mono">v' + esc(curVer) + '</span>';
+  }
+
+  let pollHtml = '';
+  if (upgradePollState) {
+    if (upgradePollState.phase === 'running') {
+      pollHtml =
+        '<div class="upg-deploy-status show is-running">' +
+          '<span style="display:inline-flex;align-items:center;gap:8px"><span class="inline-spin"></span><span>' + esc(upgradePollState.msg) + '</span></span>' +
+        '</div>';
+    } else if (upgradePollState.phase === 'done') {
+      pollHtml =
+        '<div class="upg-deploy-status show is-done">' +
+          '<span>' + esc(lang === 'zh' ? '已成功更新至 v' + upgradePollState.newVersion : 'Upgraded to v' + upgradePollState.newVersion) + '</span>' +
+          '<button type="button" class="btn btn-sm btn-primary" id="reloadAfterUpgradeBtn">' + esc(lang === 'zh' ? '立即刷新页面' : 'Reload page') + '</button>' +
+        '</div>';
+    } else if (upgradePollState.phase === 'err') {
+      pollHtml =
+        '<div class="upg-deploy-status show is-err"><span>' + esc(upgradePollState.msg) + '</span></div>';
+    }
+  }
+
+  let serverActionHtml = '';
+  if (hookReady) {
+    serverActionHtml =
+      '<div class="upg-deploy-box">' +
+        '<div>' +
+          '<div style="font-size:12px;font-weight:600;color:var(--ink)">' + esc(lang === 'zh' ? '已接入一键云端部署 Hook' : 'Cloud Deploy Hook connected') + '</div>' +
+          '<div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(hookHost || 'HTTPS Webhook') + '</div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-sm btn-primary" id="triggerServerUpgradeBtn"' + (upgradePollState?.phase === 'running' ? ' disabled' : '') + '>' +
+          esc(lang === 'zh' ? (hasUpdate ? '一键更新部署 v' + latest : '立即触发重新部署') : (hasUpdate ? 'Deploy v' + latest : 'Trigger redeploy')) +
+        '</button>' +
+      '</div>' +
+      pollHtml +
+      '<div class="upg-cmd-row">' +
+        '<div class="code-block mono">' + esc(serverCmd) + '</div>' +
+        '<button type="button" class="btn btn-sm" data-recovery-copy="' + esc(serverCmd) + '">' + esc(lang === 'zh' ? '复制终端命令' : 'Copy CLI cmd') + '</button>' +
+      '</div>';
+  } else {
+    serverActionHtml =
+      '<div class="upg-cmd-row">' +
+        '<div class="code-block mono">' + esc(serverCmd) + '</div>' +
+        '<button type="button" class="btn btn-sm" data-recovery-copy="' + esc(serverCmd) + '">' + esc(lang === 'zh' ? '复制命令' : 'Copy') + '</button>' +
+        '<button type="button" class="btn btn-sm" data-recovery-copy="' + esc(aiPrompt) + '">' + esc(lang === 'zh' ? '复制 AI 指令' : 'Copy AI prompt') + '</button>' +
+      '</div>' +
+      '<div class="upg-hook-tip">' +
+        '<span>' + esc(lang === 'zh'
+          ? '想直接在网页里点一下就自动部署？可配置 Cloudflare Builds / Watchtower 等 Deploy Hook。'
+          : 'Want 1-click browser deploy? Configure a Cloudflare Builds / Watchtower Deploy Hook.') + '</span>' +
+        '<button type="button" class="btn btn-sm" id="jumpDeployHookBtn">' + esc(lang === 'zh' ? '去配置 Hook →' : 'Configure →') + '</button>' +
+      '</div>';
+  }
+
+  el.innerHTML =
+    '<div class="' + heroCls + '">' +
+      '<div>' +
+        '<div class="upg-ver-line">' + verLineHtml + '</div>' +
+        '<div class="upg-hero-sub mono">' + esc(checkedTxt) + '</div>' +
+      '</div>' +
+      '<div class="upg-hero-actions">' +
+        '<a class="btn btn-sm" href="' + esc(safeRelUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(lang === 'zh' ? '更新日志 ↗' : 'Release notes ↗') + '</a>' +
+        '<button type="button" class="btn btn-sm" id="recheckReleaseBtn">' + esc(lang === 'zh' ? '重新检查' : 'Recheck') + '</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="upg-section">' +
+      '<div class="upg-sec-head">' +
+        '<span class="upg-sec-title">' + esc(lang === 'zh' ? '面板服务端更新（管理员）' : 'Dashboard Server Upgrade (Manager)') + '</span>' +
+        '<span class="ntag ntag-gray mono">' + esc(releaseCheckInfo?.runtime === 'cloudflare-workers' ? 'Cloudflare Workers' : 'Self-Hosted') + '</span>' +
+      '</div>' +
+      '<div class="upg-sec-desc">' + esc(lang === 'zh'
+        ? '升级面板会完整保留所有成员、历史用量、配额规则与密钥。Docker 自托管可执行 docker compose pull && docker compose up -d。'
+        : 'Upgrading keeps all members, history, rules, and keys intact. Docker hosts can run docker compose pull && docker compose up -d.') + '</div>' +
+      serverActionHtml +
+    '</div>' +
+    '<div class="upg-section">' +
+      '<div class="upg-sec-head">' +
+        '<span class="upg-sec-title">' + esc(lang === 'zh' ? '成员本地 CLI 更新' : 'Member Local CLI Upgrade') + '</span>' +
+      '</div>' +
+      '<div class="upg-sec-desc">' + esc(lang === 'zh'
+        ? '已加入成员无需重新填邀请码，终端运行一行命令即可升至最新版并刷新 Hook：'
+        : 'Existing members keep their credentials; run one command to upgrade and refresh hooks:') + '</div>' +
+      '<div class="upg-cmd-row">' +
+        '<div class="code-block mono">' + esc(cliCmd) + '</div>' +
+        '<button type="button" class="btn btn-sm" data-recovery-copy="' + esc(cliCmd) + '">' + esc(lang === 'zh' ? '复制命令' : 'Copy') + '</button>' +
+      '</div>' +
+    '</div>';
 }
 
 function renderGuideBody() {
@@ -826,6 +1067,10 @@ async function fetchBoard(opts) {
     }
     if (expandedMemberId) {
       loadMemberDetail(expandedMemberId, { silent });
+    }
+    if (!releaseCheckDone) {
+      releaseCheckDone = true;
+      fetchLatestReleaseInfo();
     }
   } catch (err) {
     if (seq === boardReqSeq && (timedOut || err?.name !== 'AbortError')) {

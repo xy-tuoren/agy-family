@@ -127,6 +127,26 @@ async function loadAdmin() {
   document.getElementById('setViewKey').value = data.settings.boardViewKey || '';
   const minVerInput = document.getElementById('setMinClientVer');
   if (minVerInput) minVerInput.value = data.settings.minClientVersion || '';
+  const dhUrlInput = document.getElementById('setDeployHookUrl');
+  if (dhUrlInput) dhUrlInput.value = data.settings.deployHookUrl || '';
+  const dhTokInput = document.getElementById('setDeployHookToken');
+  pendingClearDeployHookToken = false;
+  if (dhTokInput) {
+    dhTokInput.value = '';
+    dhTokInput.placeholder = data.settings.deployHookTokenConfigured
+      ? (lang === 'zh' ? '已保存 Token（留空保持不变，填新值可覆盖）' : 'Token saved (leave blank to keep)')
+      : (lang === 'zh' ? '留空不传（若 Hook 需要 Bearer Token 再填）' : 'Optional Bearer token');
+  }
+  const dhClrBtn = document.getElementById('clearDeployHookTokenBtn');
+  if (dhClrBtn) dhClrBtn.style.display = data.settings.deployHookTokenConfigured ? 'inline-flex' : 'none';
+  if (releaseCheckInfo) {
+    releaseCheckInfo.deployHookConfigured = Boolean(data.settings.deployHookConfigured);
+    try {
+      releaseCheckInfo.deployHookHost = data.settings.deployHookUrl ? new URL(data.settings.deployHookUrl).hostname : '';
+    } catch {
+      releaseCheckInfo.deployHookHost = '';
+    }
+  }
   document.getElementById('setWebhookType').value = data.settings.webhookType || 'auto';
   document.getElementById('setWebhookUrl').value = data.settings.webhookUrl || '';
   const pc = data.settings.pricingCache;

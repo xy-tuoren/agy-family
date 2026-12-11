@@ -80,10 +80,24 @@ function sumPinnedQuota(rows, excludeId = null) {
   return roundQuota1(sum);
 }
 
+const UPGRADE_COOLDOWN_MS = 30_000;
+const upgradeCooldownByDb = new WeakMap();
+
+function sanitizeAdminSettings(settings) {
+  const deployHookUrl = String(settings?.deployHookUrl || '').trim();
+  return {
+    ...settings,
+    deployHookUrl,
+    deployHookToken: '',
+    deployHookConfigured: Boolean(deployHookUrl),
+    deployHookTokenConfigured: Boolean(String(settings?.deployHookToken || '').trim()),
+  };
+}
+
 export async function handleAdminRoute({ request, url, path, now, ctx }) {
   if (!path.startsWith('/api/admin/')) return null;
 
-  const { db, publicBaseUrl, envDefaults, fetchFn, auth } = ctx;
+  const { db, publicBaseUrl, envDefaults, fetchFn, auth, runtime = 'node', serverVersion = SERVER_VERSION } = ctx;
   const authErr = await auth.requireAdmin(request, now, url);
   if (authErr) return authErr;
 
@@ -197,10 +211,11 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       now,
     });
     return adminJsonRes({
-      settings,
+      settings: sanitizeAdminSettings(settings),
+      runtime,
       effectiveMinClientVersion,
       clientVersionOptions,
-      serverVersion: SERVER_VERSION,
+      serverVersion,
       pricingTable: buildEffectivePricingTable(settings),
       masterSubscriptionQuota,
       members,
@@ -610,6 +625,19 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       if (!check.ok) return adminJsonRes({ error: check.error }, 400);
       body.webhookUrl = check.url;
     }
+    if (body && body.deployHookUrl !== undefined) {
+      const check = validateWebhookUrl(body.deployHookUrl);
+      if (!check.ok) return adminJsonRes({ error: `部署 Hook 地址无效：${check.error}` }, 400);
+      body.deployHookUrl = check.url;
+      if (!check.url) body.deployHookToken = '';
+    }
+    if (body && body.clearDeployHookToken === true) {
+      body.deployHookToken = '';
+    } else if (body && body.deployHookToken !== undefined) {
+      const tok = String(body.deployHookToken || '').trim().slice(0, 512);
+      if (tok) body.deployHookToken = tok;
+      else if (body.deployHookUrl !== '') delete body.deployHookToken;
+    }
     if (body && body.poolTotalCredits !== undefined) {
       const n = Number(body.poolTotalCredits);
       body.poolTotalCredits = Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
@@ -664,7 +692,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     const updated = await loadSettings(db, envDefaults);
     return adminJsonRes({
       ok: true,
-      settings: updated,
+      settings: sanitizeAdminSettings(updated),
       effectiveMinClientVersion: resolveEffectiveMinClientVersion(updated.minClientVersion),
     });
   }
@@ -830,6 +858,73 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       fetchFn,
     });
     return adminJsonRes(res);
+  }
+
+  if (request.method === 'POST' && path === '/api/admin/upgrade') {
+    const settings = await loadSettings(db, envDefaults);
+    const rawUrl = String(settings.deployHookUrl || '').trim();
+    if (!rawUrl) {
+      return adminJsonRes(
+        { error: '尚未配置部署触发 Hook URL，请先在「配额与规则 → 高级设置」中填写，或直接在终端运行 agy-family update --server。' },
+        400,
+      );
+    }
+    const check = validateWebhookUrl(rawUrl);
+    if (!check.ok) {
+      return adminJsonRes({ error: `部署 Hook 地址安全校验未通过：${check.error}` }, 400);
+    }
+    const lastTrigger = upgradeCooldownByDb.get(db) || 0;
+    const waitMs = UPGRADE_COOLDOWN_MS - (now - lastTrigger);
+    if (lastTrigger > 0 && waitMs > 0) {
+      const retrySec = Math.max(1, Math.ceil(waitMs / 1000));
+      return adminJsonRes(
+        { error: `刚刚已触发过部署，请等待 ${retrySec} 秒后再试。`, retrySec },
+        429,
+        { 'Retry-After': String(retrySec) },
+      );
+    }
+    const token = String(settings.deployHookToken || '').trim();
+    const headers = {
+      'User-Agent': `agy-family/${serverVersion}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+    const init = { method: 'POST', headers, redirect: 'manual' };
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      init.signal = AbortSignal.timeout(10_000);
+    }
+    let res;
+    try {
+      res = await fetchFn(check.url, init);
+    } catch (err) {
+      return adminJsonRes(
+        { error: `触发部署 Hook 失败：${err?.name === 'TimeoutError' ? '请求超时（10s）' : '网络连接失败'}` },
+        502,
+      );
+    }
+    try {
+      await res?.body?.cancel?.();
+    } catch {}
+    if (!res) {
+      return adminJsonRes({ error: '触发部署 Hook 未收到响应。' }, 502);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      return adminJsonRes({ error: '部署 Hook 返回了重定向（出于 SSRF 安全限制已拒绝跟随）。' }, 502);
+    }
+    if (!res.ok) {
+      return adminJsonRes({ error: `部署 Hook 返回 HTTP ${res.status}，请检查 Hook URL 或 Token 是否有效。` }, 502);
+    }
+    upgradeCooldownByDb.set(db, now);
+    let targetHost = '';
+    try {
+      targetHost = new URL(check.url).hostname;
+    } catch {}
+    return adminJsonRes({
+      ok: true,
+      status: res.status,
+      targetHost,
+      currentVersion: serverVersion,
+      triggeredAt: now,
+    });
   }
 
   return null;

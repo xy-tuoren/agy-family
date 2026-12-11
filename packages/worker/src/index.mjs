@@ -68,6 +68,11 @@ function extractEnvDefaults(env = {}) {
   if (env.DEFAULT_CYCLE_CAP_USD) envDefaults.defaultCycleCapUsd = Number(env.DEFAULT_CYCLE_CAP_USD);
   if (env.TIMEZONE_OFFSET_MIN) envDefaults.timezoneOffsetMin = Number(env.TIMEZONE_OFFSET_MIN);
   if (env.CREDITS_PER_USD) envDefaults.creditsPerUsd = Number(env.CREDITS_PER_USD);
+  if (env.DEPLOY_HOOK_URL) envDefaults.deployHookUrl = String(env.DEPLOY_HOOK_URL).trim();
+  if (env.DEPLOY_HOOK_TOKEN) envDefaults.deployHookToken = String(env.DEPLOY_HOOK_TOKEN).trim();
+  if (['1', 'true', 'yes'].includes(String(env.DISABLE_UPDATE_CHECK || '').trim().toLowerCase())) {
+    envDefaults.disableUpdateCheck = true;
+  }
   return envDefaults;
 }
 

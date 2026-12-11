@@ -232,6 +232,17 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
   </div>
 </div>
 
+<!-- Board & CLI Upgrade Modal -->
+<div class="overlay" id="upgradeOverlay">
+  <div class="modal-card upg-modal-card">
+    <div class="modal-head">
+      <h2 id="upgradeModalTitle">版本与更新</h2>
+      <button class="btn btn-ghost btn-icon" id="closeUpgrade" title="Close" aria-label="Close">✕</button>
+    </div>
+    <div id="upgradeBody"></div>
+  </div>
+</div>
+
 <!-- Cursor Settings-Style 2-Pane Family Manager Modal -->
 <div class="overlay" id="adminOverlay">
   <div class="settings-modal is-locked" id="adminModal">
@@ -251,7 +262,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.7.1</div>
+        <button type="button" class="sidebar-ver mono" id="adminSidebarVersion" title="点击查看版本与更新">v0.7.1</button>
       </div>
     </aside>
 
@@ -487,7 +498,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
           </section>
 
           <details class="adv-details" id="advancedRulesDetails">
-            <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 最低版本门禁 / 查看密码）</summary>
+            <summary id="advancedRulesSummary">高级设置（时区 / 预警 / 离线 / 最低版本门禁 / 一键部署 Hook / 查看密码）</summary>
             <div class="adv-details-body">
               <div class="row-2">
                 <div class="field"><label data-i18n="warnPct">份额预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
@@ -524,6 +535,18 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
                   </div>
                 </div>
                 <div class="ver-combo-hint" id="minClientVerHint"></div>
+              </div>
+              <div class="field" style="margin-top:10px;margin-bottom:0">
+                <label id="deployHookUrlLbl">一键云端部署 Hook URL（选填 · 仅 HTTPS）</label>
+                <input id="setDeployHookUrl" class="mono" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.cloudflare.com/client/v4/.../deploy_hooks/..." />
+                <div class="setting-row-desc" id="deployHookHint" style="margin-top:4px">支持 Cloudflare Workers Builds Deploy Hook、Docker Watchtower / Coolify / Portainer 等 Webhook；配置后点击左上角版本号即可一键触发更新部署。</div>
+              </div>
+              <div class="field" style="margin-top:8px;margin-bottom:0">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
+                  <label id="deployHookTokenLbl" style="margin:0">Deploy Hook Bearer Token（选填 · 仅服务端保存）</label>
+                  <button type="button" class="quota-fill-btn" id="clearDeployHookTokenBtn" style="display:none">清除已存 Token</button>
+                </div>
+                <input id="setDeployHookToken" class="mono" type="password" autocomplete="new-password" placeholder="留空不传或保持已存 Token" />
               </div>
             </div>
           </details>

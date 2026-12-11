@@ -5361,3 +5361,167 @@ test('admin member quota cap: rejects total pinned quota > 100% on create/edit/r
 
   db.close();
 });
+
+test('board update notifier & one-click Deploy Hook upgrade: caches release check, protects secrets/SSRF, and triggers deploy', async () => {
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 10, 23, 0, 0);
+  const fetchLog = [];
+  let hookResponseStatus = 202;
+  const fetchFn = async (url, init = {}) => {
+    const s = String(url);
+    fetchLog.push({ url: s, method: init.method || 'GET', headers: init.headers || {}, redirect: init.redirect });
+    if (s.includes('registry.npmjs.org/agy-family/latest')) {
+      return new Response(JSON.stringify({ version: '0.7.5' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (s.startsWith('https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/')) {
+      return new Response('accepted', { status: hookResponseStatus });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const app = createApp({
+    db,
+    adminKey: 'upg-secret-key',
+    publicBaseUrl: 'https://upg.example.com',
+    runtime: 'cloudflare-workers',
+    serverVersion: '0.7.0',
+    fetchFn,
+    nowFn: () => now,
+  });
+  const ah = { 'X-Admin-Key': 'upg-secret-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://upg.example.com${path}`, {
+        method,
+        headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. Public release check detects newer version & caches upstream npm fetch (zero repeat outbound hits)
+  const rel1 = await (await req('/api/release/latest')).json();
+  assert.equal(rel1.ok, true);
+  assert.equal(rel1.currentVersion, '0.7.0');
+  assert.equal(rel1.latestVersion, '0.7.5');
+  assert.equal(rel1.hasUpdate, true);
+  assert.equal(rel1.releaseUrl, 'https://github.com/xy-tuoren/agy-family/releases/tag/v0.7.5');
+  assert.equal(rel1.deployHookConfigured, undefined, 'Non-admin callers must not see deploy hook presence');
+  assert.equal(fetchLog.length, 1);
+
+  const rel2 = await (await req('/api/release/latest')).json();
+  assert.equal(rel2.cached, true);
+  assert.equal(fetchLog.length, 1, 'Second release check within 1h TTL must hit isolate cache');
+
+  // 2. Reject unauthenticated upgrade trigger and unconfigured deploy hook
+  assert.equal((await req('/api/admin/upgrade', { method: 'POST', body: {} })).status, 401);
+  assert.equal((await req('/api/admin/upgrade', { method: 'POST', headers: ah, body: {} })).status, 400);
+
+  // 3. Reject SSRF deploy hook URLs
+  const badLocal = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: ah,
+    body: { deployHookUrl: 'http://127.0.0.1:8080/deploy' },
+  });
+  assert.equal(badLocal.status, 400);
+  const badMeta = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: ah,
+    body: { deployHookUrl: 'https://169.254.169.254/latest/meta-data' },
+  });
+  assert.equal(badMeta.status, 400);
+
+  // 4. Save valid HTTPS Deploy Hook URL + secret Bearer Token — raw token must NEVER be echoed back
+  const hookUrl = 'https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/hook_abc123';
+  const saveRes = await (await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: ah,
+    body: { deployHookUrl: hookUrl, deployHookToken: 'tok_super_secret_99' },
+  })).json();
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.settings.deployHookUrl, hookUrl);
+  assert.equal(saveRes.settings.deployHookToken, '', 'PATCH response must not echo raw deployHookToken');
+  assert.equal(saveRes.settings.deployHookConfigured, true);
+  assert.equal(saveRes.settings.deployHookTokenConfigured, true);
+
+  const ovRes = await (await req('/api/admin/overview', { headers: ah })).json();
+  assert.equal(ovRes.settings.deployHookToken, '', 'Admin overview must not leak raw deployHookToken');
+  assert.equal(ovRes.settings.deployHookTokenConfigured, true);
+
+  // Saving unrelated settings with blank deployHookToken preserves the saved token
+  await req('/api/admin/settings', { method: 'PATCH', headers: ah, body: { boardTitle: 'Updated Title', deployHookToken: '' } });
+  const ovAfterTitle = await (await req('/api/admin/overview', { headers: ah })).json();
+  assert.equal(ovAfterTitle.settings.deployHookTokenConfigured, true);
+
+  // Admin release check exposes deployHookConfigured & host (without leaking URL/token)
+  const adminRel = await (await req('/api/release/latest', { headers: ah })).json();
+  assert.equal(adminRel.deployHookConfigured, true);
+  assert.equal(adminRel.deployHookHost, 'api.cloudflare.com');
+
+  // 5. Trigger one-click cloud upgrade -> sends POST with Bearer token & redirect: manual, enforces 30s cooldown
+  const upg1 = await req('/api/admin/upgrade', { method: 'POST', headers: ah, body: {} });
+  assert.equal(upg1.status, 200);
+  const upg1Body = await upg1.json();
+  assert.equal(upg1Body.ok, true);
+  assert.equal(upg1Body.status, 202);
+  assert.equal(upg1Body.targetHost, 'api.cloudflare.com');
+  const lastCall = fetchLog[fetchLog.length - 1];
+  assert.equal(lastCall.url, hookUrl);
+  assert.equal(lastCall.method, 'POST');
+  assert.equal(lastCall.redirect, 'manual');
+  assert.equal(lastCall.headers.Authorization, 'Bearer tok_super_secret_99');
+
+  // Cooldown blocks immediate double-trigger
+  const upgCool = await req('/api/admin/upgrade', { method: 'POST', headers: ah, body: {} });
+  assert.equal(upgCool.status, 429);
+
+  // After 31s cooldown expires, redirect responses (302) are rejected as SSRF guard
+  now += 31_000;
+  hookResponseStatus = 302;
+  const upgRedir = await req('/api/admin/upgrade', { method: 'POST', headers: ah, body: {} });
+  assert.equal(upgRedir.status, 502);
+
+  // Clearing saved token removes secret cleanly
+  const clrRes = await (await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: ah,
+    body: { clearDeployHookToken: true },
+  })).json();
+  assert.equal(clrRes.settings.deployHookTokenConfigured, false);
+
+  // 6. GitHub Releases fallback when npm fails + disableUpdateCheck guard
+  const ghOnlyFetch = async (url) => {
+    if (String(url).includes('registry.npmjs.org')) throw new Error('npm offline');
+    return new Response(
+      JSON.stringify({ tag_name: 'v0.7.9', html_url: 'https://github.com/xy-tuoren/agy-family/releases/tag/v0.7.9' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+  const ghApp = createApp({ db, adminKey: 'upg-secret-key', serverVersion: '0.7.1', fetchFn: ghOnlyFetch, nowFn: () => now });
+  const ghRel = await (await ghApp(new Request('https://upg.example.com/api/release/latest'))).json();
+  assert.equal(ghRel.latestVersion, '0.7.9');
+  assert.equal(ghRel.source, 'github');
+  assert.equal(ghRel.hasUpdate, true);
+
+  const disabledApp = createApp({
+    db,
+    adminKey: 'upg-secret-key',
+    serverVersion: '0.7.1',
+    envDefaults: { disableUpdateCheck: true },
+    fetchFn: async () => { throw new Error('must not fetch'); },
+  });
+  const disRel = await (await disabledApp(new Request('https://upg.example.com/api/release/latest'))).json();
+  assert.equal(disRel.disabled, true);
+  assert.equal(disRel.hasUpdate, false);
+
+  // 7. Rendered HTML includes upgrade modal, Deploy Hook settings & valid inline JS
+  const html = renderDashboardHtml({ boardTitle: 'Upgrade Test' });
+  assert.ok(html.includes('id="upgradeOverlay"'));
+  assert.ok(html.includes('id="setDeployHookUrl"'));
+  assert.ok(html.includes('id="setDeployHookToken"'));
+  assert.ok(html.includes('triggerServerUpgradeBtn'));
+  assert.ok(html.includes('fetchLatestReleaseInfo'));
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    new vm.Script(m[1]);
+  }
+
+  db.close();
+});

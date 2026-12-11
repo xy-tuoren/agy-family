@@ -74,6 +74,8 @@ export const ALLOWED_SETTINGS_KEYS = new Set([
   'maskPublicIp',
   'minClientVersion',
   'overQuotaAction',
+  'deployHookUrl',
+  'deployHookToken',
 ]);
 
 export const SESSION_COOKIE_NAME = 'agf_session';
