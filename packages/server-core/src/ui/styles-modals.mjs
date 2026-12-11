@@ -436,6 +436,15 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     margin-left: auto;
     text-align: right;
   }
+  .detail-dev-dock {
+    margin-top: auto;
+    padding-top: 7px;
+    border-top: 1px solid var(--hairline-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
   .dev-list {
     display: flex;
     flex-direction: column;
@@ -800,8 +809,7 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     border-top-color: color-mix(in srgb, var(--warn) 26%, var(--hairline));
   }
   .detail-foot-meta {
-    margin-top: auto;
-    padding-top: 6px;
+    padding-top: 5px;
     border-top: 1px solid var(--hairline-soft);
     display: flex;
     align-items: center;
