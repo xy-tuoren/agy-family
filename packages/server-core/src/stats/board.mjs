@@ -39,6 +39,31 @@ import {
   resolveMemberCap,
 } from './caps-lock.mjs';
 
+const DEFAULT_ONLINE_WINDOW_MS = 15 * 60 * 1000;
+
+export function resolveOnlineWindowMs(settings = null) {
+  const syncSec = Math.max(15, Number(settings?.syncIntervalSeconds) || 180);
+  const offlineMs = Math.max(1, Number(settings?.offlineAlertHours) || 48) * HOUR_MS;
+  return Math.min(offlineMs, Math.max(DEFAULT_ONLINE_WINDOW_MS, syncSec * 2 * 1000));
+}
+
+export function evaluateMemberPresence(lastSeenAt, { now = Date.now(), settings = null } = {}) {
+  const offlineThresholdMs = Math.max(1, Number(settings?.offlineAlertHours) || 48) * HOUR_MS;
+  const onlineWindowMs = resolveOnlineWindowMs(settings);
+  const ts = Number(lastSeenAt) || 0;
+  if (!ts) {
+    return { presence: 'offline', online: false, idle: false, offline: true, onlineWindowMs };
+  }
+  const ageMs = Math.max(0, now - ts);
+  if (ageMs <= onlineWindowMs) {
+    return { presence: 'online', online: true, idle: false, offline: false, onlineWindowMs };
+  }
+  if (ageMs <= offlineThresholdMs) {
+    return { presence: 'idle', online: false, idle: true, offline: false, onlineWindowMs };
+  }
+  return { presence: 'offline', online: false, idle: false, offline: true, onlineWindowMs };
+}
+
 function emptySourceTotals() {
   return Object.fromEntries(USAGE_SOURCES.map((source) => [source + 'Usd', 0]));
 }
@@ -425,7 +450,8 @@ export async function buildBoardPayload(
   totalUsd = roundUsd(totalUsd);
   cycleUsedUsd = roundUsd(cycleUsedUsd);
   totalCacheSavedUsd = roundUsd(totalCacheSavedUsd);
-  const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
+  const onlineWindowMs = resolveOnlineWindowMs(settings);
+  const onlineWindowMinutes = Math.max(1, Math.round(onlineWindowMs / 60_000));
   const monthlyPlanCost = Math.max(0, Number(settings.monthlyPlanCost) || 0);
   const monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(String(settings.monthlyPlanCurrency || 'USD').toUpperCase())
     ? String(settings.monthlyPlanCurrency || 'USD').toUpperCase()
@@ -484,7 +510,7 @@ export async function buildBoardPayload(
       now,
     });
     const sharePct = qEval.sharePct;
-    const isOffline = !agg.lastSeenAt || now - agg.lastSeenAt > offlineThresholdMs;
+    const presenceState = evaluateMemberPresence(agg.lastSeenAt, { now, settings });
     const cacheDenom = agg.inputTokens + agg.cacheReadTokens;
     const cacheHitPct = cacheDenom > 0 ? Math.round((agg.cacheReadTokens / cacheDenom) * 1000) / 10 : 0;
     const estPlanSplit = monthlyPlanCost > 0 && totalUsd > 0 ? Math.round((monthlyPlanCost * (usedUsd / totalUsd)) * 100) / 100 : 0;
@@ -564,7 +590,8 @@ export async function buildBoardPayload(
       lastSeenAt: agg.lastSeenAt,
       lastClientKind: agg.lastClientKind || latestDev?.client_kind || null,
       lastClientVersion: agg.lastClientVersion || latestDev?.client_version || null,
-      online: !isOffline,
+      presence: presenceState.presence,
+      online: presenceState.online,
       accountBound: Boolean(raw.expected_email_hash),
       email: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
       emailHint: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
@@ -594,7 +621,9 @@ export async function buildBoardPayload(
   const overQuotaCount = members.filter((m) => m.quotaStatus === 'over').length;
   const warnQuotaCount = members.filter((m) => m.quotaStatus === 'warn').length;
   const pendingQuotaCount = members.filter((m) => m.quotaStatus === 'pending').length;
-  const onlineCount = members.filter((m) => m.online).length;
+  const onlineCount = members.filter((m) => m.presence === 'online').length;
+  const idleCount = members.filter((m) => m.presence === 'idle').length;
+  const offlineCount = members.filter((m) => m.presence === 'offline').length;
   const activeUsedCount = members.filter((m) => m.usedUsd > 0).length;
   const isLowSampleRelative = quotaMode === 'relative' && (totalUsd < 5.0 || activeUsedCount <= 1);
 
@@ -738,6 +767,9 @@ export async function buildBoardPayload(
       memberCount: members.length,
       maxMembers: MAX_FAMILY_MEMBERS,
       onlineCount,
+      idleCount,
+      offlineCount,
+      onlineWindowMinutes,
       activeUsedCount,
       isLowSampleRelative,
       warnQuotaCount,
@@ -1155,8 +1187,7 @@ export async function buildMemberDetailPayload(
     recentIntegrityEvents = [];
   }
 
-  const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
-  const online = Boolean(member.last_seen_at && now - member.last_seen_at <= offlineThresholdMs);
+  const presenceState = evaluateMemberPresence(member.last_seen_at, { now, settings });
   const memberLock = evaluateMemberLockState({
     member,
     settings,
@@ -1177,7 +1208,8 @@ export async function buildMemberDetailPayload(
     role: member.role === 'manager' ? 'manager' : 'member',
     color: member.color || '#2383e2',
     period: win.period,
-    online,
+    presence: presenceState.presence,
+    online: presenceState.online,
     accountBound: Boolean(member.expected_email_hash),
     email: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
     emailHint: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
@@ -1260,7 +1292,7 @@ export function buildBoardCsv(board) {
     lines.push(
       [
         m.name,
-        m.online ? 'online' : 'offline',
+        m.presence || (m.online ? 'online' : 'offline'),
         m.accountStatus || 'unbound',
         board.period,
         Number(m.sharePct || 0).toFixed(1),

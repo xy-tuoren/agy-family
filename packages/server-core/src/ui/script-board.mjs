@@ -1201,9 +1201,19 @@ function renderMemberRows(d) {
       ? '在当前窗口所有已上报成员中的占比，不代表共享池消耗'
       : 'Share of currently reported group usage, not shared pool consumption';
     const isZeroNeverSynced = isZeroQuota && !m.lastSeenAt;
+    const presence = m.presence || (m.online ? 'online' : 'offline');
+    const dotCls = presence === 'online' ? 'on' : presence === 'idle' ? 'idle' : 'off';
+    const presenceLbl = presence === 'online' ? t('online') : presence === 'idle' ? t('idle') : t('offline');
+    const onlineWinMin = Number(d.summary?.onlineWindowMinutes) || 15;
+    const offlineAlertHrs = Number(d.settings?.offlineAlertHours) || 48;
+    const presenceTip = presence === 'online'
+      ? (lang === 'zh' ? '近 ' + onlineWinMin + ' 分钟内有同步' : 'Synced within ' + onlineWinMin + 'm')
+      : presence === 'idle'
+        ? (lang === 'zh' ? '超过 ' + onlineWinMin + ' 分钟无新对话（正常闲置，未达 ' + offlineAlertHrs + 'h 失联告警阈值）' : 'Idle over ' + onlineWinMin + 'm (within ' + offlineAlertHrs + 'h alert threshold)')
+        : (lang === 'zh' ? '超过 ' + offlineAlertHrs + ' 小时未同步或尚未接入' : 'Silent over ' + offlineAlertHrs + 'h or never synced');
     const statusSubChunk = isZeroNeverSynced
-      ? '<span class="meta-chunk" title="' + esc(lang === 'zh' ? '该成员未分配 Antigravity 额度（0%），未接入客户端时不阻断周池校准；接入后自动纳入离线与误用监测' : 'Assigned 0% Antigravity share; excluded from coverage while unconnected, and automatically monitored once connected') + '"><span class="live-dot off"></span><span>' + esc(lang === 'zh' ? '0% · 未接入同步端' : '0% · Not connected') + '</span></span>'
-      : '<span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>';
+      ? '<span class="meta-chunk" title="' + esc(lang === 'zh' ? '该成员未分配 Antigravity 额度（0%），未接入客户端时不阻断周池校准；接入后自动纳入离线与误用监测' : 'Assigned 0% Antigravity share; excluded from coverage while unconnected, and automatically monitored once connected') + '"><span class="live-dot idle"></span><span>' + esc(lang === 'zh' ? '0% · 未接入同步端' : '0% · Not connected') + '</span></span>'
+      : '<span class="meta-chunk" title="' + esc(presenceTip) + '"><span class="live-dot ' + dotCls + '"></span><span>' + esc(presenceLbl) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>';
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
@@ -1642,7 +1652,7 @@ function renderBoard(d) {
     ('<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>');
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
-  const hasOffline = (d.members || []).some((m) => !m.online && !(Number(m.quotaPct) === 0 && !m.isAutoQuota && !m.lastSeenAt));
+  const hasOffline = (d.members || []).some((m) => (m.presence ? m.presence === 'offline' : !m.online) && !(Number(m.quotaPct) === 0 && !m.isAutoQuota && !m.lastSeenAt));
   const covPendingFull = weeklyCoveragePending && Array.isArray(weeklyCoveragePending.uncoveredMembers)
     ? weeklyCoveragePending.uncoveredMembers.filter(Boolean).join(lang === 'zh' ? '、' : ', ')
     : '';

@@ -1932,7 +1932,8 @@ export const STYLES_BASE = `  :root {
   .nw { white-space: nowrap; }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .live-dot.on { background: var(--good); }
-  .live-dot.off { background: var(--muted-soft); }
+  .live-dot.idle { background: transparent; border: 1.5px solid var(--muted-soft); box-sizing: border-box; }
+  .live-dot.off { background: var(--warn); }
 
   /* Quota Progress Bar */
   .meter-box { min-width: 172px; }

@@ -5532,3 +5532,74 @@ test('board update notifier & one-click Deploy Hook upgrade: caches release chec
 
   db.close();
 });
+
+test('three-state member presence separates real-time online (15m) from idle and offlineAlertHours (48h)', async (t) => {
+  const { evaluateMemberPresence, resolveOnlineWindowMs } = await import('../packages/server-core/src/stats/board.mjs');
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+
+  let now = Date.UTC(2026, 11, 11, 18, 0, 0);
+  const app = createApp({ db, adminKey: 'pres-key', nowFn: () => now });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://pres.example.com${path}`, {
+        method,
+        headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'pres-key' };
+
+  // Unit checks on window scaling & clamping
+  assert.equal(resolveOnlineWindowMs({ syncIntervalSeconds: 15, offlineAlertHours: 48 }), 15 * 60_000);
+  assert.equal(resolveOnlineWindowMs({ syncIntervalSeconds: 1800, offlineAlertHours: 48 }), 60 * 60_000);
+  assert.equal(resolveOnlineWindowMs({ syncIntervalSeconds: 3600, offlineAlertHours: 1 }), 60 * 60_000);
+  assert.equal(evaluateMemberPresence(null, { now, settings: { syncIntervalSeconds: 15, offlineAlertHours: 48 } }).presence, 'offline');
+  assert.equal(evaluateMemberPresence(now - 5 * 60_000, { now, settings: { syncIntervalSeconds: 15, offlineAlertHours: 48 } }).presence, 'online');
+  assert.equal(evaluateMemberPresence(now - 16 * 3_600_000, { now, settings: { syncIntervalSeconds: 15, offlineAlertHours: 48 } }).presence, 'idle');
+  assert.equal(evaluateMemberPresence(now - 50 * 3_600_000, { now, settings: { syncIntervalSeconds: 15, offlineAlertHours: 48 } }).presence, 'offline');
+
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { syncIntervalSeconds: 15, offlineAlertHours: 48 } });
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager' } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob' } })).json();
+  const carol = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Carol' } })).json();
+
+  // Carol synced 50h ago (offline), Bob synced 16h ago (idle), Alice synced 5m ago (online)
+  const syncAt = async (tok, dev, ts) => {
+    now = ts;
+    await req('/api/sync', { method: 'POST', headers: { Authorization: `Bearer ${tok}` }, body: { deviceId: dev, buckets: [] } });
+  };
+  const baseNow = Date.UTC(2026, 11, 11, 18, 0, 0);
+  await syncAt(carol.token, 'dev_c', baseNow - 50 * 3_600_000);
+  await syncAt(bob.token, 'dev_b', baseNow - 16 * 3_600_000);
+  await syncAt(alice.token, 'dev_a', baseNow - 5 * 60_000);
+  now = baseNow;
+
+  const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.summary.onlineCount, 1);
+  assert.equal(board.summary.idleCount, 1);
+  assert.equal(board.summary.offlineCount, 1);
+  assert.equal(board.summary.onlineWindowMinutes, 15);
+
+  const byName = Object.fromEntries(board.members.map((m) => [m.name, m]));
+  assert.equal(byName.Alice.presence, 'online');
+  assert.equal(byName.Alice.online, true);
+  assert.equal(byName.Bob.presence, 'idle');
+  assert.equal(byName.Bob.online, false);
+  assert.equal(byName.Carol.presence, 'offline');
+  assert.equal(byName.Carol.online, false);
+
+  const bobDetail = await (await req(`/api/board/member/${bob.member.id}?period=today`)).json();
+  assert.equal(bobDetail.presence, 'idle');
+  assert.equal(bobDetail.online, false);
+
+  const csv = await (await req('/api/board/export.csv?period=today')).text();
+  assert.match(csv, /Alice,online,/);
+  assert.match(csv, /Bob,idle,/);
+  assert.match(csv, /Carol,offline,/);
+
+  const html = renderDashboardHtml({ boardTitle: 'Presence Test' });
+  assert.ok(html.includes('.live-dot.idle'));
+  assert.ok(html.includes("idle: '闲置'"));
+  assert.ok(html.includes("idle: 'Idle'"));
+});
