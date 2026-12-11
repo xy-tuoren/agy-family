@@ -1519,6 +1519,73 @@ document.getElementById('testWebhookBtn').addEventListener('click', async () => 
   });
 });
 
+let activeQtipAnchor = null;
+let qtipHoverTimer = null;
+
+function hideQuotaTip() {
+  if (qtipHoverTimer) {
+    clearTimeout(qtipHoverTimer);
+    qtipHoverTimer = null;
+  }
+  activeQtipAnchor = null;
+  const card = document.getElementById('agfTipCard');
+  if (card) {
+    card.classList.remove('open');
+    card.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function showQuotaTipFor(anchorEl) {
+  const card = document.getElementById('agfTipCard');
+  if (!card || !anchorEl) return;
+  const mid = anchorEl.getAttribute('data-meter-mid');
+  if (!mid || typeof buildQuotaTipHtml !== 'function') return;
+  const html = buildQuotaTipHtml(mid);
+  if (!html) return;
+  activeQtipAnchor = anchorEl;
+  card.innerHTML = html;
+  const rect = anchorEl.getBoundingClientRect();
+  const cw = card.offsetWidth || 304;
+  const ch = card.offsetHeight || 180;
+  const pad = 12;
+  const gap = 8;
+  let left = rect.left + (rect.width - cw) / 2;
+  left = Math.max(pad, Math.min(window.innerWidth - cw - pad, left));
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const spaceAbove = rect.top;
+  let top = rect.bottom + gap;
+  if (spaceBelow < ch + pad && spaceAbove > spaceBelow) {
+    top = Math.max(pad, rect.top - ch - gap);
+  } else {
+    top = Math.min(window.innerHeight - ch - pad, top);
+  }
+  card.style.left = Math.round(left) + 'px';
+  card.style.top = Math.round(top) + 'px';
+  card.classList.add('open');
+  card.setAttribute('aria-hidden', 'false');
+}
+
+const memberRowsTipEl = document.getElementById('memberRows');
+memberRowsTipEl?.addEventListener('mouseover', (e) => {
+  const box = e.target.closest('.meter-box[data-meter-mid]');
+  if (!box) return;
+  if (activeQtipAnchor === box) return;
+  if (qtipHoverTimer) clearTimeout(qtipHoverTimer);
+  qtipHoverTimer = setTimeout(() => {
+    qtipHoverTimer = null;
+    showQuotaTipFor(box);
+  }, 85);
+});
+memberRowsTipEl?.addEventListener('mouseout', (e) => {
+  const box = e.target.closest('.meter-box[data-meter-mid]');
+  if (!box) return;
+  if (e.relatedTarget && box.contains(e.relatedTarget)) return;
+  hideQuotaTip();
+});
+memberRowsTipEl?.addEventListener('click', hideQuotaTip);
+window.addEventListener('scroll', hideQuotaTip, { passive: true, capture: true });
+window.addEventListener('resize', hideQuotaTip, { passive: true });
+
 applyI18n();
 scheduleAutoRefresh();
 fetchBoard();`;

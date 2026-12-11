@@ -630,6 +630,8 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
   </div>
 </div>
 
+<div class="qtip-card" id="agfTipCard" role="tooltip" aria-hidden="true"></div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-dot"></span><span id="toastText"></span></div>
 `;
 }

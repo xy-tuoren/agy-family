@@ -1214,7 +1214,7 @@ function renderMemberRows(d) {
           devRowHtml +
         '</div>' +
       '</div></td>' +
-      '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' + meterBoxInner + '</div></td>' +
+      '<td><div class="meter-box" data-meter-mid="' + esc(m.id) + '">' + meterBoxInner + '</div></td>' +
       '<td class="c"><div class="spend-cell mono" title="' + esc(shareCellTip) + '">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + subParts.map((p) => '<span class="nw">' + esc(p) + '</span>').join('') + '</div></td>' +
       '<td class="c"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono"><span class="nw">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' + (m.cacheHitPct > 0 ? '<span class="nw">' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') + '</span>' : '') + '</div></td>' +
       '<td class="c"><div class="model-cell-main">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
@@ -1228,6 +1228,138 @@ function renderMemberRows(d) {
     const newBox = document.getElementById('detail-cell-' + expandedMemberId);
     if (newBox) newBox.innerHTML = prevExpandedHtml;
   }
+}
+
+function buildQuotaTipHtml(memberId) {
+  const d = lastBoardData;
+  if (!d || !Array.isArray(d.members)) return '';
+  const m = d.members.find((x) => x.id === memberId);
+  if (!m) return '';
+  const s = d.summary || {};
+  const isSubMode = s.quotaMode === 'subscription';
+  const isPoolMode = s.quotaMode === 'pool';
+  const qPct = m.quotaPct ?? 100;
+  const isZeroQuota = qPct === 0 && !m.isAutoQuota;
+  const qUsed = Number(m.quotaUsedPct) || 0;
+  const pUsed = Number(m.poolUsedPct) || 0;
+  const quotaSuffix = m.isAutoQuota
+    ? (lang === 'zh' ? ' · 均分' : ' · auto')
+    : isZeroQuota
+      ? (lang === 'zh' ? ' · 仅网页端' : ' · web-only')
+      : (lang === 'zh' ? ' · 指定' : ' · pinned');
+  const su = isSubMode ? (m.subscriptionUsage || null) : null;
+  const gPool = su?.gemini?.available ? su.gemini : null;
+  const tpPool = su?.thirdParty?.available ? su.thirdParty : null;
+  const hasDualPools = Boolean(isSubMode && m.quotaStatus !== 'pending' && !isZeroQuota && (gPool || tpPool));
+
+  const titleTxt = isSubMode
+    ? (lang === 'zh' ? '周池额度明细' : 'Weekly Quota Details')
+    : isPoolMode
+      ? (lang === 'zh' ? '共享池额度明细' : 'Shared Pool Details')
+      : (lang === 'zh' ? '家庭份额明细' : 'Family Share Details');
+  const capPillTxt = (lang === 'zh' ? '限额 ' : 'Limit ') + qPct + '%' + quotaSuffix;
+
+  const renderTipPool = (name, poolObj) => {
+    if (!poolObj || !poolObj.available) return '';
+    const isPend = poolObj.status === 'pending';
+    const val = isPend ? 0 : (Number(poolObj.memberPoolPct) || 0);
+    const rel = isPend ? 0 : (Number(poolObj.quotaUsedPct) || 0);
+    const overDiff = Math.round(Math.max(0, val - qPct) * 10) / 10;
+    const st = isPend ? 'zero' : (poolObj.status || 'ok');
+    const valCls = isPend || val <= 0 ? 'zero' : st;
+    const fillW = isPend || val <= 0 ? 0 : Math.min(100, rel);
+    let relCls = val > 0 ? st : '';
+    let relTxt = '';
+    if (isPend) {
+      relTxt = lang === 'zh' ? '待同步' : 'Pending';
+    } else if (st === 'over') {
+      relTxt = lang === 'zh' ? '超额 +' + overDiff + '% · 个人 ' + rel + '%' : 'Over +' + overDiff + '% (' + rel + '%)';
+    } else if (rel >= 100) {
+      relCls = 'warn';
+      relTxt = lang === 'zh' ? '已满额 100%' : 'Full 100%';
+    } else if (st === 'warn') {
+      relTxt = lang === 'zh' ? '个人限额 ' + rel + '%' : rel + '% of limit';
+    } else if (val > 0) {
+      relCls = 'ok';
+      relTxt = lang === 'zh' ? '个人限额 ' + rel + '%' : rel + '% of limit';
+    } else {
+      relTxt = lang === 'zh' ? '未消耗' : 'Unused';
+    }
+    return '<div class="qtip-pool">' +
+      '<div class="qtip-pool-top">' +
+        '<span class="qtip-pool-name">' + esc(name) + '</span>' +
+        '<span class="qtip-pool-nums mono">' +
+          '<span class="qtip-pool-val ' + esc(valCls) + '">' + (isPend ? '—' : val + '%') + '</span>' +
+          '<span class="qtip-pool-lim">/ ' + qPct + '%</span>' +
+          '<span class="qtip-pool-rel ' + esc(relCls) + '">' + esc(relTxt) + '</span>' +
+        '</span>' +
+      '</div>' +
+      '<div class="qtip-track"><div class="qtip-fill ' + esc(st === 'zero' ? '' : st) + '" style="width:' + fillW + '%"></div></div>' +
+    '</div>';
+  };
+
+  let bodyHtml = '';
+  if (isZeroQuota) {
+    bodyHtml = '<div class="qtip-summary">' + esc(
+      m.quotaStatus === 'over'
+        ? (lang === 'zh'
+            ? '未分配 Antigravity 额度（0% 仅网页端），但已产生总池 ' + pUsed + '% 消耗，已标红超额。'
+            : 'Web-only member (0% share), but used ' + pUsed + '% of the shared pool.')
+        : (lang === 'zh'
+            ? '仅使用网页端，未分配 Antigravity 共享额度（0%）；若产生 Antigravity 消耗将自动标红超额。'
+            : 'Web-only member with 0% Antigravity share; any Antigravity usage flags over-quota.'),
+    ) + '</div>';
+  } else if (hasDualPools) {
+    bodyHtml = '<div class="qtip-pools">' + renderTipPool('Gemini', gPool) + renderTipPool('Claude', tpPool) + '</div>';
+  } else if (isPoolMode || isSubMode) {
+    const overD = Math.round(Math.max(0, pUsed - qPct) * 10) / 10;
+    bodyHtml = '<div class="qtip-summary">' + esc(
+      overD > 0
+        ? (lang === 'zh' ? '已消耗总池 ' + pUsed + '% / 限额 ' + qPct + '%（超出 +' + overD + '%，个人限额 ' + qUsed + '%）。' : 'Used ' + pUsed + '% of pool vs ' + qPct + '% limit (+' + overD + '%).')
+        : (lang === 'zh' ? '已消耗总池 ' + pUsed + '% / 限额 ' + qPct + '%（达个人限额 ' + qUsed + '%）。' : 'Used ' + pUsed + '% of pool vs ' + qPct + '% limit (' + qUsed + '%).'),
+    ) + '</div>';
+  } else {
+    bodyHtml = '<div class="qtip-summary">' + esc(
+      m.usedUsd > 0
+        ? (lang === 'zh' ? '占全组 ' + m.sharePct + '% / 目标份额 ' + qPct + '%（约为目标的 ' + qUsed + '%）。' : m.sharePct + '% of group vs ' + qPct + '% target (' + qUsed + '%).')
+        : (lang === 'zh' ? '当前筛选窗口内暂无上报用量。' : 'No reported usage in this window.'),
+    ) + '</div>';
+  }
+
+  const notes = [];
+  const clockSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.8V8.2L10.3 9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  const resetSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 3v2.5h-2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const lockSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+  if (m.lock?.locked) {
+    const cd = m.lock.until && Number(m.lock.until) > Date.now() ? fmtResetCountdown(Number(m.lock.until) - Date.now()) : '';
+    const scoped = Array.isArray(m.lock.lockedPools) && m.lock.lockedPools.length === 1
+      ? (m.lock.lockedPools[0] === 'thirdParty' ? 'Claude' : 'Gemini')
+      : '';
+    const lockLine = m.lock.source === 'manual'
+      ? (lang === 'zh' ? '当前为管理员手动锁定' + (m.lock.reason ? '（' + m.lock.reason + '）' : '') : 'Manually locked by admin')
+      : (lang === 'zh'
+          ? '已触发自动锁定' + (scoped ? '（仅限 ' + scoped + ' 池）' : '') + (cd ? ' · 预计 ' + cd + ' 后恢复' : '')
+          : 'Auto-locked' + (scoped ? ' (' + scoped + ' pool)' : '') + (cd ? ' · resets in ' + cd : ''));
+    notes.push('<div class="qtip-note is-danger">' + lockSvg + '<span>' + esc(lockLine) + '</span></div>');
+  }
+  if (isSubMode && m.quotaProvisional) {
+    const provNames = Array.isArray(su?.pendingMembers) ? su.pendingMembers.filter(Boolean).join(lang === 'zh' ? '、' : ', ') : '';
+    const provTxt = provNames
+      ? (lang === 'zh' ? '待 ' + provNames + ' 同步，当前按已上报用量估算' : 'Awaiting ' + provNames + ' sync; estimated from reported usage')
+      : (lang === 'zh' ? '部分设备待同步，当前按已上报用量估算' : 'Estimated from reported usage while awaiting peer syncs');
+    notes.push('<div class="qtip-note is-warn">' + clockSvg + '<span>' + esc(provTxt) + '</span></div>');
+  }
+  if (isSubMode) {
+    notes.push('<div class="qtip-note">' + resetSvg + '<span>' + esc(lang === 'zh' ? '主号周额度重置后限额自动归零，历史用量保留' : 'Limits reset automatically with weekly quota; history is kept') + '</span></div>');
+  }
+
+  return '<div class="qtip-head">' +
+      '<span class="qtip-title"><span class="dot" style="width:7px;height:7px;background:' + esc(m.color || 'var(--primary)') + '"></span><span>' + esc(m.name + ' · ' + titleTxt) + '</span></span>' +
+      '<span class="qtip-cap-pill mono">' + esc(capPillTxt) + '</span>' +
+    '</div>' +
+    bodyHtml +
+    (notes.length ? '<div class="qtip-notes">' + notes.join('') + '</div>' : '');
 }
 
 function renderBoard(d) {
