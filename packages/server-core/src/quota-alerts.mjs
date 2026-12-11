@@ -875,10 +875,17 @@ export async function maybeAlertMemberQuotaThresholds({
   const isSubQuotaMode = todayBoard.summary.quotaMode === 'subscription';
   for (const tm of targetMembers || []) {
     if (!tm || (tm.quotaStatus !== 'over' && tm.quotaStatus !== 'warn')) continue;
-    // Hold back subscription over-quota push alerts until active members' devices catch up.
-    if (isSubQuotaMode && tm.quotaProvisional) continue;
-    if (!(isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || !tm.isAutoQuota)) continue;
     const isOver = tm.quotaStatus === 'over';
+    const isProvisionalAutoLock = Boolean(
+      isOver &&
+      tm.lock?.locked &&
+      tm.lock.source === 'auto-quota' &&
+      tm.lock.provisional,
+    );
+    // Hold back subscription over-quota/warn push alerts until active members' devices catch up,
+    // unless substantial provisional usage actually activated auto-lock (manager should be notified).
+    if (isSubQuotaMode && tm.quotaProvisional && !isProvisionalAutoLock) continue;
+    if (!(isSubQuotaMode || Number(settings.poolTotalCredits) > 0 || !tm.isAutoQuota)) continue;
     const isZeroQuota = Number(tm.quotaPct) === 0;
     let modeLabel = isZeroQuota
       ? `未分配 Antigravity 份额（0%），但今日已产生组内占比 ${tm.sharePct}%`
@@ -903,13 +910,19 @@ export async function maybeAlertMemberQuotaThresholds({
       modeLabel = poolProgressNote;
     }
     const lockedPools = Array.isArray(tm.lock?.lockedPools) && tm.lock.lockedPools.length === 1 ? tm.lock.lockedPools[0] : null;
+    const provPendingList = Array.isArray(tm.lock?.pendingMembers) ? tm.lock.pendingMembers.filter(Boolean).slice(0, 3) : [];
+    const provRecheckNote = tm.lock?.provisional
+      ? (provPendingList.length
+          ? `；当前按大量已上报消耗触发，待 ${provPendingList.join('、')} 同步后自动复核`
+          : '；当前按大量已上报消耗触发，待其他成员同步后自动复核')
+      : '';
     const autoLockedSuffix =
       isOver && tm.lock?.locked && tm.lock.source === 'auto-quota'
         ? lockedPools === 'thirdParty'
-          ? '（已自动在客户端暂停该成员的 Claude 模型，切回 Gemini 仍可继续使用，额度重置后自动恢复）'
+          ? `（已自动在客户端暂停该成员的 Claude 模型，切回 Gemini 仍可继续使用，额度重置后自动恢复${provRecheckNote}）`
           : lockedPools === 'gemini'
-            ? '（已自动在客户端暂停该成员的 Gemini 模型，切回 Claude 仍可继续使用，额度重置后自动恢复）'
-            : '（已自动在客户端锁定该成员，额度重置后自动恢复）'
+            ? `（已自动在客户端暂停该成员的 Gemini 模型，切回 Claude 仍可继续使用，额度重置后自动恢复${provRecheckNote}）`
+            : `（已自动在客户端锁定该成员，额度重置后自动恢复${provRecheckNote}）`
         : '';
     await sendDedupedAlert({
       db,

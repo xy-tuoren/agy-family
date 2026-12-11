@@ -275,11 +275,7 @@ async function loadAdmin() {
 
       const lockInfo = m.lock || { locked: false, source: 'none', mode: 'auto', rawMode: 'auto', reason: '' };
       const isLockedNow = Boolean(lockInfo.locked);
-      const lockAdminTag = isLockedNow
-        ? ' <span class="ntag ntag-over" title="' + esc(lockInfo.reason || (lockInfo.source === 'manual' ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked') : (lang === 'zh' ? '超额自动锁定' : 'Auto-locked'))) + '">' + esc(lockInfo.source === 'manual' ? t('lockedTag') : t('autoLockedTag')) + '</span>'
-        : lockInfo.mode === 'unlocked'
-          ? ' <span class="ntag ntag-good">' + esc(t('exemptTag')) + '</span>'
-          : '';
+      const lockAdminTag = renderMemberLockTag(lockInfo, { showExempt: true });
       const curLockMode = lockInfo.rawMode || m.lock_mode || 'auto';
       const curLockReason = m.lock_reason || '';
       const lockActionBtn = !isMgr

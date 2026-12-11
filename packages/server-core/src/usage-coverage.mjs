@@ -56,6 +56,7 @@ export const deviceCoverageSql = `SELECT d.*, c.through_at FROM member_devices d
 
 export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, costOf, now, quotasMap = null }) {
   const byMember = new Map(members.map((m) => [m.id, new Map()]));
+  const memberNameById = new Map(members.map((m) => [m.id, String(m.name || m.id).trim() || m.id]));
   for (const d of devices) {
     const known = byMember.get(d.member_id);
     if (!known || !d.device_id) continue;
@@ -103,6 +104,8 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
     }
     let coveredMembers = 0;
     let expectedMembers = 0;
+    const uncoveredMemberIds = [];
+    const uncoveredMembers = [];
     for (const [memberId, knownDevices] of byMember.entries()) {
       const cycleUsedIds = cycleDevicesByMember.get(memberId) || new Set();
       // Members explicitly assigned 0% (e.g. web-only Google Family members) with no client devices
@@ -120,12 +123,20 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
       for (const devId of cycleUsedIds) {
         if (!knownDevices.has(devId)) relevant.push(0);
       }
-      if (relevant.length > 0 && relevant.every((at) => at >= observedAt)) coveredMembers++;
+      if (relevant.length > 0 && relevant.every((at) => at >= observedAt)) {
+        coveredMembers++;
+      } else {
+        uncoveredMemberIds.push(memberId);
+        uncoveredMembers.push(memberNameById.get(memberId) || memberId);
+      }
     }
     const coverageDenom = expectedMembers > 0 ? expectedMembers : members.length;
     const reason = pct >= 100 ? null : coveredMembers < coverageDenom ? 'coverage' : !matchingActivity ? 'no-matching-usage' : null;
     out[pool] = { info: { pool, remainingPct: pct, previousPct, dropPct: previousPct == null ? null : Math.round((previousPct - pct) * 10) / 10,
-      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: coverageDenom, usd: Math.round(usd * 10_000) / 10_000, tokens, steps,
+      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: coverageDenom,
+      uncoveredMemberIds: reason === 'coverage' ? uncoveredMemberIds : [],
+      uncoveredMembers: reason === 'coverage' ? uncoveredMembers : [],
+      usd: Math.round(usd * 10_000) / 10_000, tokens, steps,
       status: reason ? 'pending' : 'ready', reason }, totals: { usd, tokens, steps }, usage };
   }
   return out;

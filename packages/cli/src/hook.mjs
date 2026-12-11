@@ -470,6 +470,16 @@ function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
   if (until > now) {
     parts.push(`预计 ${fmtResetCdShort(until - now)} 后自动恢复。`);
   }
+  if (src === 'auto-quota' && lock?.provisional) {
+    const pending = Array.isArray(lock.pendingMembers)
+      ? lock.pendingMembers.map((n) => sanitizePlainInline(n, 24)).filter(Boolean).slice(0, 3)
+      : [];
+    parts.push(
+      pending.length
+        ? `当前按已上报消耗触发，待 ${pending.join('、')} 同步后若核实未超额将自动解除。`
+        : '当前按已上报消耗触发，待其他成员同步后若核实未超额将自动解除。',
+    );
+  }
   const link = boardLinkFromConfig(cfg);
   if (singleLockedPool) {
     const altName = singleLockedPool === 'thirdParty' ? 'Gemini' : 'Claude';
@@ -712,13 +722,18 @@ function formatStatusText(board, cfg) {
           ? ' · ✓家庭组号'
           : '';
     const lockScopedPool = Array.isArray(m.lock?.lockedPools) && m.lock.lockedPools.length === 1 ? m.lock.lockedPools[0] : '';
+    const lockPending = Array.isArray(m.lock?.pendingMembers)
+      ? m.lock.pendingMembers.map((n) => sanitizePlainInline(n, 20)).filter(Boolean).slice(0, 2)
+      : [];
     const lockBadge = m.lock?.locked
       ? lockScopedPool === 'thirdParty'
         ? ' · 🔒Claude已锁'
         : lockScopedPool === 'gemini'
           ? ' · 🔒Gemini已锁'
           : ' · 🔒已锁定'
-      : '';
+      : m.lock?.deferred
+        ? (lockPending.length ? ` · ⏳暂缓锁(待${lockPending.join('、')}同步)` : ' · ⏳暂缓自动锁')
+        : '';
     const isZeroQ = m.quotaPct === 0 && !m.isAutoQuota;
     const statusStr =
       (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : isZeroQ && !m.lastSeenAt ? '⚪ 0%未接入' : '⚪ 离线') + lockBadge + acctBadge;
@@ -1117,6 +1132,9 @@ export async function handlePreInvocation(
             ? `本轮周限额估算已用 ${numSafe(m.quotaUsedPct)}%（占总池 ${numSafe(m.poolUsedPct)}% / 分配份额 ${numSafe(m.quotaPct ?? 100)}% · 今日参考 ${fmtUsd(m.dailyUsedUsd)}）`
             : `今日占比 ${numSafe(m.sharePct)}%（分配份额 ${numSafe(m.quotaPct ?? 100)}% · 参考 ${fmtUsd(m.dailyUsedUsd)}）`;
       const scopedPool = Array.isArray(m.lock?.lockedPools) && m.lock.lockedPools.length === 1 ? m.lock.lockedPools[0] : '';
+      const syncPending = Array.isArray(m.lock?.pendingMembers)
+        ? m.lock.pendingMembers.map((n) => sanitizePlainInline(n, 20)).filter(Boolean).slice(0, 3)
+        : [];
       const lockSuffix = isEffectiveLockActive(m.lock, now)
         ? `\n\n🔒 客户端锁定生效中：${
             m.lock.source === 'manual'
@@ -1126,8 +1144,14 @@ export async function handlePreInvocation(
                 : scopedPool === 'gemini'
                   ? 'Gemini 池已触发超额自动锁定（切回 Claude 模型仍可继续使用）'
                   : '已触发超额自动锁定'
-          }${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}。`
-        : '';
+          }${m.lock.reason ? `（${sanitizePlainInline(m.lock.reason, 120)}）` : ''}${
+            m.lock.provisional
+              ? `（当前按已上报消耗触发，待 ${syncPending.length ? syncPending.join('、') : '其他成员'} 同步后若核实未超额将自动解除）`
+              : ''
+          }。`
+        : m.lock?.deferred
+          ? `\n\n⏳ 超额自动锁定已暂缓：本轮已上报消耗较少，等待 ${syncPending.length ? syncPending.join('、') : '其他成员'} 同步核实。`
+          : '';
       return buildZeroTokenResponse(
         `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} ${numSafe(res?.acceptedBuckets)} 桶）· ${sanitizePlainInline(m.name || cfg.memberName || '本人', 40)}${acctSuffix} ${quotaDetail}${lockSuffix}${verSuffix}${res?.expiredBucketCount ? '\n\n' + expiredUsageNotice(res.expiredBucketCount) : ''}${res?.lowerBoundBucketCount ? '\n\n' + recoveryLimitNotice(res.lowerBoundBucketCount) : ''}`,
       );

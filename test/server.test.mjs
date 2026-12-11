@@ -3958,8 +3958,9 @@ test('over-quota lock policy v0.6.51: 3-tier policy, auto-lock with manager/prov
   assert.equal(setAuto.status, 200);
   assert.equal((await setAuto.json()).settings.overQuotaAction, 'auto-lock');
 
-  // 3. Bob consumes 60% of shared Gemini weekly pool (100% of reported usage while pool is 40% remaining -> 60% / 50% = 120% over),
-  //    but Mgr hasn't synced yet -> provisional=true -> Bob MUST NOT be auto-locked prematurely!
+  // 3. Bob sends tiny usage ($0.60, 2 steps) while Gemini weekly pool already dropped 60%
+  //    (60% / 50% = 120% provisionally over), and Mgr hasn't synced yet -> provisional=true & low usage ->
+  //    auto-lock MUST be deferred (not falsely triggered!) with pendingMembers=['Mgr'].
   await req('/api/sync', {
     method: 'POST',
     headers: { Authorization: `Bearer ${bob.token}` },
@@ -3969,8 +3970,8 @@ test('over-quota lock policy v0.6.51: 3-tier policy, auto-lock with manager/prov
       usageThroughAt: now,
       syncedAt: now,
       lookbackDays: 31,
-      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 5_000_000 },
-      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 20 }],
+      odometer: { dbFiles: 1, allTimeSteps: 2, allTimeTokens: 200_000 },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 200_000, outputTokens: 0, cacheReadTokens: 0, steps: 2 }],
       subscriptionQuota: {
         emailHash: bobHash,
         planTier: 'Google AI Pro',
@@ -3982,9 +3983,25 @@ test('over-quota lock policy v0.6.51: 3-tier policy, auto-lock with manager/prov
   let bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
   assert.equal(bobStatus.ok, true);
   assert.equal(bobStatus.quotaProvisional, true);
-  assert.equal(bobStatus.lock.locked, false, 'Provisional over-quota must NOT trigger auto-lock');
+  assert.equal(bobStatus.lock.locked, false, 'Low-usage provisional over-quota must defer auto-lock');
+  assert.equal(bobStatus.lock.deferred, true, 'Deferred lock must be surfaced explicitly');
+  assert.equal(bobStatus.lock.deferReason, 'provisional');
+  assert.deepEqual(bobStatus.lock.pendingMembers, ['Mgr']);
 
-  // 4. Mgr syncs (establishing 2/2 full coverage -> provisional=false) -> Bob is now auto-locked!
+  // 4. Bob reports real usage ($15, 20 steps) and Mgr syncs (establishing 2/2 full coverage -> provisional=false) -> Bob is now auto-locked!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 5_000_000 },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 20 }],
+    },
+  });
   await req('/api/sync', {
     method: 'POST',
     headers: { Authorization: `Bearer ${mgr.token}` },
@@ -4979,6 +4996,193 @@ test('minimum client version gate: latest auto-follow mode, version selector opt
   const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.ok(scriptMatches.length >= 1);
   for (const m of scriptMatches) {
+    new vm.Script(m[1]);
+  }
+
+  db.close();
+});
+
+test('provisional auto-lock & board visibility: substantial usage locks even when peers are offline, low usage defers with pending names, and peer sync auto-releases when diluted', async () => {
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const webhooks = [];
+  const mockFetch = async (url, init) => {
+    webhooks.push({ url, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  const app = createApp({ db, adminKey: 'prov-lock-key', publicBaseUrl: 'https://prov.example.com', nowFn: () => now, fetchFn: mockFetch });
+  const adminHeaders = { 'X-Admin-Key': 'prov-lock-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://prov.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { overQuotaAction: 'auto-lock', webhookType: 'feishu', webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/prov-test' },
+  });
+
+  const xy = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'xy', role: 'manager', quotaPct: 50, email: 'xy@gmail.com' } })).json();
+  const lkj = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'lkj', role: 'member', quotaPct: 20, email: 'lkj@gmail.com' } })).json();
+  const tiny = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'tiny', role: 'member', quotaPct: 30, email: 'tiny@gmail.com' } })).json();
+  const web = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'webonly', role: 'member', quotaPct: 0, email: 'web@gmail.com' } })).json();
+
+  const xyHash = await sha256Hex('xy@gmail.com');
+  const lkjHash = await sha256Hex('lkj@gmail.com');
+  const tinyHash = await sha256Hex('tiny@gmail.com');
+  const webHash = await sha256Hex('web@gmail.com');
+  const curHour = Math.floor(now / 3_600_000) * 3_600_000;
+  const resetGeminiIso = new Date(now + 6 * 86_400_000).toISOString();
+  const resetClaudeIso = new Date(now + 12 * 3_600_000).toISOString();
+
+  // 1. lkj burns heavy Gemini ($30, 120 steps) while xy (manager) is offline/unsynced.
+  //    Gemini weekly drops 33.5% (33.5% / 20% = 167.5% over), Claude weekly drops 40%.
+  //    tiny only sent 1 tiny Claude prompt ($0.20, 2 steps) so tiny must NOT be falsely auto-locked!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 120, allTimeTokens: 20_000_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Gemini 4 Hydrogen', inputTokens: 20_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 120 },
+      ],
+      subscriptionQuota: {
+        emailHash: lkjHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.665, resetTime: resetGeminiIso },
+          '3p-weekly': { remainingFraction: 0.6, resetTime: resetClaudeIso },
+        },
+      },
+    },
+  });
+
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tiny.token}` },
+    body: {
+      deviceId: 'dev_tiny',
+      account: { emailHash: tinyHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 2, allTimeTokens: 40_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Claude Opus 4.6', inputTokens: 40_000, outputTokens: 0, cacheReadTokens: 0, steps: 2 },
+      ],
+    },
+  });
+
+  // lkj is IMMEDIATELY auto-locked on Gemini pool ONLY (provisional=true, pendingMembers=['xy']) despite xy being offline!
+  const lkjStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${lkj.token}` } })).json();
+  assert.equal(lkjStatus.quotaProvisional, true);
+  assert.equal(lkjStatus.lock.locked, true, 'Substantial provisional over-quota must trigger auto-lock even while peers are offline');
+  assert.equal(lkjStatus.lock.source, 'auto-quota');
+  assert.equal(lkjStatus.lock.provisional, true);
+  assert.deepEqual(lkjStatus.lock.lockedPools, ['gemini'], 'Only exceeded Gemini pool should be locked; Claude remains usable');
+  assert.deepEqual(lkjStatus.lock.pendingMembers, ['xy']);
+
+  // tiny sent only $0.20 / 2 steps of Claude -> auto-lock MUST be deferred with pendingMembers=['xy']!
+  const tinyStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${tiny.token}` } })).json();
+  assert.equal(tinyStatus.quotaStatus, 'over');
+  assert.equal(tinyStatus.lock.locked, false, 'Low-usage provisional over-quota must NOT falsely auto-lock');
+  assert.equal(tinyStatus.lock.deferred, true);
+  assert.equal(tinyStatus.lock.deferReason, 'provisional');
+  assert.deepEqual(tinyStatus.lock.deferredPools, ['thirdParty']);
+  assert.deepEqual(tinyStatus.lock.pendingMembers, ['xy']);
+
+  // Board, Member Detail, and Admin Overview all surface exact lock scope, deferred state, and pendingMembers
+  const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.summary.lockedCount, 1);
+  assert.equal(board.summary.deferredLockCount, 1);
+  const lkjRow = board.members.find((m) => m.id === lkj.member.id);
+  const tinyRow = board.members.find((m) => m.id === tiny.member.id);
+  assert.deepEqual(lkjRow.lock.lockedPools, ['gemini']);
+  assert.equal(lkjRow.lock.provisional, true);
+  assert.equal(tinyRow.lock.deferred, true);
+  assert.deepEqual(tinyRow.lock.pendingMembers, ['xy']);
+
+  const lkjDetail = await (await req(`/api/board/member/${lkj.member.id}?period=today`)).json();
+  assert.equal(lkjDetail.lock.locked, true, 'Member detail lock must match board lock');
+  assert.deepEqual(lkjDetail.lock.lockedPools, ['gemini'], 'Member detail must preserve scoped lockedPools');
+  assert.deepEqual(lkjDetail.quota.subscription.gemini.pendingMembers, ['xy']);
+
+  const ov = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.deepEqual(ov.members.find((m) => m.id === lkj.member.id).lock.lockedPools, ['gemini']);
+  assert.equal(ov.members.find((m) => m.id === tiny.member.id).lock.deferred, true);
+
+  // Webhook alerted immediately on provisional auto-lock activation (naming uncovered peers xy & tiny at trigger time)
+  assert.ok(
+    webhooks.some((w) => w.body.content.text.includes('暂停该成员的 Gemini 模型') && w.body.content.text.includes('同步后自动复核') && w.body.content.text.includes('xy')),
+    'Substantial provisional auto-lock must notify manager webhook with recheck note',
+  );
+
+  // 2. Zero-quota (0%) web-only member who starts using Antigravity (3 steps) while xy is still offline -> full-locked immediately
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${web.token}` },
+    body: {
+      deviceId: 'dev_web',
+      account: { emailHash: webHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 3, allTimeTokens: 150_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Gemini 4 Hydrogen', inputTokens: 150_000, outputTokens: 0, cacheReadTokens: 0, steps: 3 },
+      ],
+    },
+  });
+  const webStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${web.token}` } })).json();
+  assert.equal(webStatus.lock.locked, true);
+  assert.equal(webStatus.lock.lockedPools, undefined, '0% member must remain full-locked');
+
+  // 3. xy comes online and syncs heavy Gemini ($120) + Claude ($40) -> dilutes lkj (Gemini ~6.7% < 20%) AND tiny (Claude ~0.2% < 30%)!
+  //    Both lkj's provisional auto-lock and tiny's deferred state MUST auto-clear cleanly!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: {
+      deviceId: 'dev_xy',
+      account: { emailHash: xyHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 400, allTimeTokens: 88_000_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Gemini 4 Hydrogen', inputTokens: 80_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 300 },
+        { hourMs: curHour, source: 'cli', model: 'Claude Opus 4.6', inputTokens: 8_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 100 },
+      ],
+    },
+  });
+  const lkjAfter = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${lkj.token}` } })).json();
+  assert.equal(lkjAfter.quotaProvisional, false);
+  assert.equal(lkjAfter.quotaStatus, 'ok');
+  assert.equal(lkjAfter.lock.locked, false, 'Provisional auto-lock must auto-release once peer sync dilutes share below 100%');
+  const tinyAfter = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${tiny.token}` } })).json();
+  assert.equal(tinyAfter.quotaStatus, 'ok');
+  assert.equal(tinyAfter.lock.locked, false);
+  assert.equal(tinyAfter.lock.deferred, undefined);
+
+  // 4. Dashboard HTML renders unified pool-scoped lock & deferred lock helpers cleanly
+  const html = renderDashboardHtml({ boardTitle: 'Lock Visibility Test' });
+  assert.ok(html.includes('renderMemberLockTag'));
+  assert.ok(html.includes('formatPendingMembersShort'));
+  assert.ok(html.includes('已自动锁（仅限 Gemini 池）'));
+  assert.ok(html.includes('暂缓自动锁（待 '));
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     new vm.Script(m[1]);
   }
 

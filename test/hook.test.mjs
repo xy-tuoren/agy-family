@@ -759,4 +759,37 @@ test('per-pool model-aware auto-lock: Claude over-quota blocks Claude/auto, allo
   })).json();
   assert.equal(webSync.member.lock.locked, true);
   assert.equal(webSync.member.lock.lockedPools, undefined, '0% web-only members must be full-locked across all models on misuse');
+
+  // 5. Offline manager + substantial provisional Gemini over-quota still blocks Gemini via PreInvocation hook
+  //    with auto-recheck explanation, while letting Claude pass through!
+  clock += 10 * 60_000;
+  const resetGem2 = new Date(clock + 6 * 86_400_000).toISOString();
+  const resetClaude2 = new Date(clock + 7 * 86_400_000).toISOString();
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: syncAt(clock, 'dev_bob', 80, 12_000_000, [
+      { hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 12_000_000, steps: 80 },
+    ], {
+      emailHash: bobHash,
+      planTier: 'Google AI Pro',
+      observedAt: clock,
+      buckets: {
+        'gemini-weekly': { remainingFraction: 0.3, resetTime: resetGem2 },
+        '3p-weekly': { remainingFraction: 1.0, resetTime: resetClaude2 },
+      },
+    }, bobHash),
+  });
+  const provGemBlocked = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'Hello Gemini', modelName: 'gemini-4-neon', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 61_000 },
+  );
+  assert.equal(provGemBlocked.terminationBehavior, 'terminate');
+  assert.match(provGemBlocked.injectSteps[0].errorMessage.userMessage, /自动暂停 Gemini 模型/);
+  assert.match(provGemBlocked.injectSteps[0].errorMessage.userMessage, /待 .*Mgr.* 同步后若核实未超额将自动解除/);
+  const provClaudePass = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: 'Hello Claude', modelName: 'claude-sonnet-4-6', userEmail: 'bob@gmail.com' },
+    { home, fetchFn: appFetch, now: clock + 62_000 },
+  );
+  assert.deepEqual(provClaudePass, {}, 'Claude must remain usable when only Gemini is provisionally auto-locked');
 });

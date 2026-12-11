@@ -394,18 +394,43 @@ async function loadMemberDetail(memberId, opts) {
         subLeft = lang === 'zh' ? '个人限额 ' + relPct + '%' : relPct + '% of limit';
       }
       const resetTxt = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets ' + cd) : '';
+      const poolPendingArr = Array.isArray(poolObj.pendingMembers) ? poolObj.pendingMembers.filter(Boolean) : [];
+      const poolPendingShort = formatPendingMembersShort(poolPendingArr, 2);
+      const poolPendingFull = poolPendingArr.join(lang === 'zh' ? '、' : ', ');
       const provTag = poolObj.provisional
-        ? '<span class="detail-prov-tag" title="' + esc(lang === 'zh' ? '有设备尚未同步最新数据，当前为估算值' : 'Some devices have pending sync; value is estimated') + '">' + esc(lang === 'zh' ? '含待同步' : 'pending sync') + '</span>'
+        ? '<span class="detail-prov-tag" title="' + esc(poolPendingFull
+            ? (lang === 'zh' ? '等待 ' + poolPendingFull + ' 同步最新观测，当前按已上报用量估算' : 'Awaiting ' + poolPendingFull + ' to sync; value is estimated')
+            : (lang === 'zh' ? '有设备尚未同步最新数据，当前为估算值' : 'Some devices have pending sync; value is estimated')) + '">' +
+            esc(poolPendingShort
+              ? (lang === 'zh' ? '待 ' + poolPendingShort + ' 同步' : 'awaiting ' + poolPendingShort)
+              : (lang === 'zh' ? '含待同步' : 'pending sync')) +
+          '</span>'
         : '';
       const poolBadge = st === 'over'
         ? '<span class="ntag ntag-over">' + esc(lang === 'zh' ? '超额' : 'Over') + '</span>'
         : (st !== 'over' && relPct >= 100
             ? '<span class="ntag ntag-warn">' + esc(lang === 'zh' ? '已满额' : 'Full') + '</span>'
             : '');
+      const detailLock = d.lock || null;
+      const poolKey = poolObj.poolKey || '';
+      const poolLockedHere = Boolean(
+        detailLock?.locked &&
+        (!Array.isArray(detailLock.lockedPools) || detailLock.lockedPools.length === 0 || (poolKey && detailLock.lockedPools.includes(poolKey))),
+      );
+      const poolDeferredHere = Boolean(
+        !detailLock?.locked &&
+        detailLock?.deferred &&
+        (!Array.isArray(detailLock.deferredPools) || detailLock.deferredPools.length === 0 || (poolKey && detailLock.deferredPools.includes(poolKey))),
+      );
+      const poolLockBadge = poolLockedHere
+        ? '<span class="ntag ntag-over" title="' + esc(detailLock.source === 'manual' ? (lang === 'zh' ? '管理员已手动锁定' : 'Manually locked') : (lang === 'zh' ? '该模型池已触发超额自动锁定' : 'Auto-locked for this pool')) + '">' + esc(detailLock.source === 'manual' ? (lang === 'zh' ? '手动锁' : 'Manual') : (lang === 'zh' ? '已锁' : 'Locked')) + '</span>'
+        : poolDeferredHere
+          ? '<span class="ntag ntag-warn" title="' + esc(poolPendingFull ? (lang === 'zh' ? '低消耗暂缓自动锁 · 待 ' + poolPendingFull + ' 同步' : 'Auto-lock held · awaiting ' + poolPendingFull) : (lang === 'zh' ? '低消耗暂缓自动锁' : 'Auto-lock held')) + '">' + esc(lang === 'zh' ? '暂缓锁' : 'Held') + '</span>'
+          : '';
       const cardStateCls = st === 'over' ? ' is-over' : (st === 'warn' || relPct >= 100 ? ' is-warn' : '');
       return '<div class="detail-pool-card' + cardStateCls + '">' +
         '<div class="detail-pool-head">' +
-          '<span class="detail-pool-title-grp"><span class="detail-pool-title">' + esc(lbl) + '</span>' + poolBadge + '</span>' +
+          '<span class="detail-pool-title-grp"><span class="detail-pool-title">' + esc(lbl) + '</span>' + poolBadge + poolLockBadge + '</span>' +
           '<span class="detail-pool-val mono">' +
             '<span class="detail-pool-est">' + esc(lang === 'zh' ? '估算' : 'Est.') + '</span>' +
             '<strong class="meter-pct ' + esc(st) + '">' + usedPool + '%</strong>' +
@@ -414,7 +439,7 @@ async function loadMemberDetail(memberId, opts) {
         '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
         '<div class="detail-pool-meta mono">' +
-          '<span class="detail-pool-meta-left"><span>' + esc(subLeft) + '</span>' + provTag + '</span>' +
+          '<span>' + esc(subLeft) + '</span>' + provTag +
           (resetTxt ? '<span class="detail-pool-reset">' + esc(resetTxt) + '</span>' : '') +
         '</div>' +
       '</div>';
@@ -961,25 +986,7 @@ function renderMemberRows(d) {
     const integrityTag = m.integrityFlags7d > 0
       ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
-    const lockInfo = m.lock || null;
-    const lockScopedPool = Array.isArray(lockInfo?.lockedPools) && lockInfo.lockedPools.length === 1 ? lockInfo.lockedPools[0] : null;
-    const lockLabel = lockInfo?.source === 'manual'
-      ? t('lockedTag')
-      : lockScopedPool === 'thirdParty'
-        ? (lang === 'zh' ? '🔒 Claude 已锁' : '🔒 Claude locked')
-        : lockScopedPool === 'gemini'
-          ? (lang === 'zh' ? '🔒 Gemini 已锁' : '🔒 Gemini locked')
-          : t('autoLockedTag');
-    const lockTip = lockInfo?.source === 'manual'
-      ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked by manager')
-      : lockScopedPool === 'thirdParty'
-        ? (lang === 'zh' ? 'Claude 超额自动锁定（Gemini 池仍可正常使用，重置后自动恢复）' : 'Claude auto-locked (Gemini pool remains usable until reset)')
-        : lockScopedPool === 'gemini'
-          ? (lang === 'zh' ? 'Gemini 超额自动锁定（Claude 池仍可正常使用，重置后自动恢复）' : 'Gemini auto-locked (Claude pool remains usable until reset)')
-          : (lang === 'zh' ? '超额自动锁定（重置后自动恢复）' : 'Auto-locked due to quota limit');
-    const lockTag = lockInfo?.locked
-      ? '<span class="ntag ntag-over" title="' + esc(lockTip + (lockInfo.reason ? ' · ' + lockInfo.reason : '')) + '">' + esc(lockLabel) + '</span>'
-      : '';
+    const lockTag = renderMemberLockTag(m.lock);
     // Only surface non-normal account states as loud pills on Row 1; verified accounts show a clean green check beside email on Row 2.
     const acctAlertTag = m.accountStatus === 'mismatch'
       ? '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '当前已切换到其他 Google 账号，期间用量自动免计' : 'Switched to a non-family Google account; usage excluded') + '">' + esc(t('acctMismatch')) + '</span>'
@@ -1045,7 +1052,10 @@ function renderMemberRows(d) {
         );
       }
       if (m.quotaProvisional) {
-        tipLines.push(lang === 'zh' ? '部分成员设备尚未同步至最新观测，当前按已上报用量估算' : 'Estimated from currently reported usage; awaiting remaining device syncs');
+        const provNames = Array.isArray(su?.pendingMembers) ? su.pendingMembers.filter(Boolean).join(lang === 'zh' ? '、' : ', ') : '';
+        tipLines.push(provNames
+          ? (lang === 'zh' ? '等待 ' + provNames + ' 同步至最新观测，当前按已上报用量估算' : 'Awaiting ' + provNames + ' to sync; estimated from reported usage')
+          : (lang === 'zh' ? '部分成员设备尚未同步至最新观测，当前按已上报用量估算' : 'Estimated from currently reported usage; awaiting remaining device syncs'));
       }
       tipLines.push(lang === 'zh' ? '主号周额度重置后限额自动归零，历史用量保留' : 'Limits auto-reset with weekly quota; usage history is kept');
       meterTip = tipLines.join(' · ');
@@ -1409,10 +1419,13 @@ function renderBoard(d) {
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
   const hasOffline = (d.members || []).some((m) => !m.online && !(Number(m.quotaPct) === 0 && !m.isAutoQuota && !m.lastSeenAt));
+  const covPendingShort = weeklyCoveragePending && Array.isArray(weeklyCoveragePending.uncoveredMembers)
+    ? formatPendingMembersShort(weeklyCoveragePending.uncoveredMembers, 2)
+    : '';
   const covNote = weeklyCoveragePending
     ? (lang === 'zh'
-        ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对最新观测'
-        : ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' synced')
+        ? ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' 已核对' + (covPendingShort ? '（待 ' + covPendingShort + ' 同步）' : '最新观测')
+        : ' · ' + weeklyCoveragePending.coveredMembers + '/' + weeklyCoveragePending.memberCount + ' synced' + (covPendingShort ? ' (awaiting ' + covPendingShort + ')' : ''))
     : '';
   document.getElementById('kpiQuotaSub').textContent = isSubMode
     ? (hasCustomQuota

@@ -1622,6 +1622,7 @@ export const STYLES_BASE = `  :root {
   .ntag {
     display: inline-flex;
     align-items: center;
+    gap: 3px;
     padding: 2px 8px;
     border-radius: var(--r-pill);
     font-size: 11px;
@@ -1630,6 +1631,15 @@ export const STYLES_BASE = `  :root {
     line-height: 1.35;
     white-space: nowrap;
     flex-shrink: 0;
+  }
+  .ntag-lock-ico {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .ntag-lock-note {
+    white-space: normal;
+    word-break: break-word;
   }
   .ntag-good { background: var(--good-bg); color: var(--good); }
   .ntag-warn { background: var(--warn-bg); color: var(--warn); }

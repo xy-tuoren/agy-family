@@ -3,7 +3,7 @@
 
 import { normalizeModelName } from '../../../core/src/protobuf.mjs';
 import { assessQuotaWindows } from '../usage-coverage.mjs';
-import { computeBucketCostParts, DAY_MS, HOUR_MS, roundPct } from './pricing-format.mjs';
+import { computeBucketCostParts, DAY_MS, HOUR_MS, roundPct, roundUsd } from './pricing-format.mjs';
 
 const QUOTA_EPOCH_SENTINEL_MS = 86_400_000;
 
@@ -676,7 +676,8 @@ export function computeSubscriptionQuotaAllocation({
       const hasUsage = denom[basis] > 0;
       const unattributedEmpty = consumed > 0 && !hasUsage;
       const provisional = Boolean(consumed > 0 && info.status === 'pending');
-      const weight = hasUsage ? (usage.get(m.id)?.[basis] || 0) / denom[basis] : 0;
+      const memberUsage = usage.get(m.id) || { usd: 0, tokens: 0, steps: 0 };
+      const weight = hasUsage ? (memberUsage[basis] || 0) / denom[basis] : 0;
       const memberPoolPct = unattributedEmpty ? null : roundPct(consumed * weight);
       const quotaUsedPct = unattributedEmpty
         ? null
@@ -692,9 +693,12 @@ export function computeSubscriptionQuotaAllocation({
             : quotaUsedPct >= (Number(settings.warnPct) || 80)
               ? 'warn'
               : 'ok';
+      const pendingMembers = provisional && Array.isArray(info.uncoveredMembers) ? info.uncoveredMembers : [];
       return { available: true, poolKey, poolRemainingPct: info.remainingPct, poolConsumedPct: consumed,
         cycleStartMs: info.cycleStartMs, resetAt: info.resetAt, resetInMs: info.resetAt ? Math.max(0, info.resetAt - now) : null,
-        memberPoolPct, quotaUsedPct, status, provisional, basis };
+        memberPoolPct, quotaUsedPct, status, provisional, basis,
+        memberUsd: roundUsd(memberUsage.usd), memberTokens: memberUsage.tokens, memberSteps: memberUsage.steps,
+        pendingMembers };
     };
     const gemini = evaluatePool('gemini', 'gemini-weekly');
     const thirdParty = evaluatePool('thirdParty', '3p-weekly');
@@ -702,9 +706,23 @@ export function computeSubscriptionQuotaAllocation({
     const limiting = ranked.find((p) => p.status === 'over' || p.status === 'warn') || ranked.find((p) => p.status === 'pending') || ranked[0];
     const isPending = !limiting || limiting.status === 'pending';
     const isProvisional = Boolean(isPending || limiting?.provisional || weeklyWaitingForDevices);
+    const pendingMemberSet = new Set();
+    for (const p of [gemini, thirdParty]) {
+      if (p.available && p.provisional && Array.isArray(p.pendingMembers)) {
+        for (const name of p.pendingMembers) pendingMemberSet.add(name);
+      }
+    }
+    if (pendingMemberSet.size === 0 && weeklyWaitingForDevices) {
+      for (const w of weekly) {
+        if (w.reason === 'coverage' && Array.isArray(w.uncoveredMembers)) {
+          for (const name of w.uncoveredMembers) pendingMemberSet.add(name);
+        }
+      }
+    }
+    const pendingMembers = Array.from(pendingMemberSet);
     byMemberId.set(m.id, { gemini, thirdParty, limitingPool: limiting?.poolKey ?? null,
       poolUsedPct: isPending ? null : limiting.memberPoolPct, quotaUsedPct: isPending ? null : limiting.quotaUsedPct,
-      quotaStatus: isPending ? 'pending' : limiting.status, provisional: isProvisional,
+      quotaStatus: isPending ? 'pending' : limiting.status, provisional: isProvisional, pendingMembers,
       resetAt: limiting?.resetAt ?? null, resetInMs: limiting?.resetInMs ?? null });
   }
   return { active, quotaWindows, pools: { gemini: poolSummary(windows['gemini-weekly']?.info), thirdParty: poolSummary(windows['3p-weekly']?.info) },

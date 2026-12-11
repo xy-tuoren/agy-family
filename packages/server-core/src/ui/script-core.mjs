@@ -63,7 +63,7 @@ const I18N = {
     policyManualLockTitle: '仅手动锁定',
     policyManualLockDesc: '仅拦截管理员手动锁定的成员',
     recommendedTag: '推荐',
-    overQuotaActionHint: '仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；双池订阅模式下单池超额（如 Claude）仅暂停该池模型，切回仍有额度的池子（如 Gemini）可继续使用；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。',
+    overQuotaActionHint: '仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；双池订阅模式下单池超额（如 Claude 或 Gemini）仅暂停该池模型，切回仍有额度的池子可继续使用；当成员已产生可观真实上报消耗且估算超额时，即使其他成员离线也会自动锁定（待离线成员同步后若未超额将自动解除），低消耗估算则暂缓并在看板标注等待对象；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。',
     maskEmailLbl: '页面邮箱脱敏', maskIpLbl: '页面 IP 脱敏',
     warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     syncIntervalLbl: '组员同步间隔',
@@ -78,7 +78,7 @@ const I18N = {
     integrityTitle: '防篡改审计与离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录',
     alertsTitle: '近期通知记录',
     save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
-    lockMember: '锁定', unlockMember: '解锁', lockedTag: '已锁定', autoLockedTag: '自动锁定', exemptTag: '已豁免',
+    lockMember: '锁定', unlockMember: '解锁', lockedTag: '已手动锁', autoLockedTag: '已自动锁', exemptTag: '已豁免',
     lockModeLbl: '客户端锁定状态', lockReasonLbl: '锁定原因（选填，将展示给成员）',
     rotate: '重置码', del: '移除', saveMember: '保存', cancel: '取消',
     copyInvite: '复制邀请码', copied: '已复制', pausedTag: '已停用',
@@ -127,7 +127,7 @@ const I18N = {
     policyManualLockTitle: 'Manual lock only',
     policyManualLockDesc: 'Block only manually locked members',
     recommendedTag: 'Recommended',
-    overQuotaActionHint: 'Applies only to bound family accounts (personal accounts pass through; manager is exempt from auto-lock). In dual-pool subscription mode, exceeding one pool (e.g. Claude) only pauses that pool so members can switch to the remaining pool (e.g. Gemini). Bypassing local enforcement raises a lock.bypassed alert.',
+    overQuotaActionHint: 'Applies only to bound family accounts (personal accounts pass through; manager is exempt from auto-lock). In dual-pool subscription mode, exceeding one pool (e.g. Claude or Gemini) pauses only that pool so members can switch to the remaining pool. Auto-lock activates on confirmed or substantial reported over-quota even while peers are offline (auto-releasing if peers later sync and dilute share below 100%), while low-usage provisional estimates are held and clearly labeled on the board. Bypassing local enforcement raises a lock.bypassed alert.',
     maskEmailLbl: 'Mask emails on board', maskIpLbl: 'Mask IP addresses on board',
     warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     syncIntervalLbl: 'Sync interval',
@@ -142,7 +142,7 @@ const I18N = {
     integrityTitle: 'Integrity audit & offline check', checkOffline: 'Check offline now', clearIntegrity: 'Clear log',
     alertsTitle: 'Recent alerts',
     save: 'Save changes', testWebhook: 'Send test alert', edit: 'Edit', pause: 'Pause', resume: 'Resume',
-    lockMember: 'Lock', unlockMember: 'Unlock', lockedTag: 'Locked', autoLockedTag: 'Auto-locked', exemptTag: 'Exempt',
+    lockMember: 'Lock', unlockMember: 'Unlock', lockedTag: 'Manual lock', autoLockedTag: 'Auto-locked', exemptTag: 'Exempt',
     lockModeLbl: 'Client lock status', lockReasonLbl: 'Lock reason (optional, shown to member)',
     rotate: 'Rotate', del: 'Remove', saveMember: 'Save', cancel: 'Cancel',
     copyInvite: 'Copy invite', copied: 'Copied', pausedTag: 'Paused',
@@ -219,6 +219,71 @@ function renderClientVersionTag(kind, version, serverVer, opts) {
         ? '当前 ' + (kindLabel || '客户端') + ' 版本 v' + ver + (refVer ? '（已是最新）' : '')
         : 'Client ' + (kindLabel || '') + ' v' + ver + (refVer ? ' (latest)' : ''));
   return '<span class="ntag ' + (isOutdated ? 'ntag-warn' : 'ntag-ver') + ' mono" title="' + esc(tip) + '">' + esc(txt) + '</span>';
+}
+function formatPendingMembersShort(names, maxNames) {
+  const arr = Array.isArray(names)
+    ? names.map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+  if (!arr.length) return '';
+  const limit = Number(maxNames) > 0 ? Number(maxNames) : 2;
+  const shown = arr.slice(0, limit).map((n) => (n.length > 16 ? n.slice(0, 15) + '…' : n));
+  const sep = lang === 'zh' ? '、' : ', ';
+  if (arr.length <= limit) return shown.join(sep);
+  return lang === 'zh'
+    ? shown.join(sep) + ' 等 ' + arr.length + ' 人'
+    : shown.join(sep) + ' +' + (arr.length - limit);
+}
+function renderMemberLockTag(lockInfo, opts) {
+  if (!lockInfo) return '';
+  const lockSvg = '<span class="ntag-lock-ico" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="7" rx="1.8" stroke="currentColor" stroke-width="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>';
+  const clockSvg = '<span class="ntag-lock-ico" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.8V8.2L10.3 9.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+  const pendingArr = Array.isArray(lockInfo.pendingMembers)
+    ? lockInfo.pendingMembers.map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const pendingShort = formatPendingMembersShort(pendingArr, 2);
+  const pendingFull = pendingArr.join(lang === 'zh' ? '、' : ', ');
+  if (lockInfo.locked) {
+    const scopedPool = Array.isArray(lockInfo.lockedPools) && lockInfo.lockedPools.length === 1 ? lockInfo.lockedPools[0] : null;
+    const isManual = lockInfo.source === 'manual';
+    const label = isManual
+      ? t('lockedTag')
+      : scopedPool === 'thirdParty'
+        ? (lang === 'zh' ? '已自动锁（仅限 Claude 池）' : 'Auto-locked (Claude only)')
+        : scopedPool === 'gemini'
+          ? (lang === 'zh' ? '已自动锁（仅限 Gemini 池）' : 'Auto-locked (Gemini only)')
+          : t('autoLockedTag');
+    let tip = isManual
+      ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked by manager')
+      : scopedPool === 'thirdParty'
+        ? (lang === 'zh' ? 'Claude 池超额自动锁定（Gemini 池仍可正常使用，重置后自动恢复）' : 'Claude auto-locked (Gemini pool remains usable until reset)')
+        : scopedPool === 'gemini'
+          ? (lang === 'zh' ? 'Gemini 池超额自动锁定（Claude 池仍可正常使用，重置后自动恢复）' : 'Gemini auto-locked (Claude pool remains usable until reset)')
+          : (lang === 'zh' ? '超额自动锁定（重置后自动恢复）' : 'Auto-locked due to quota limit');
+    if (!isManual && lockInfo.provisional) {
+      tip += lang === 'zh'
+        ? '；基于当前大量已上报消耗触发，待 ' + (pendingFull || '其他成员') + ' 同步后若核实未超额将自动解除'
+        : '; triggered by substantial reported usage, and auto-releases if ' + (pendingFull || 'unsynced peers') + ' sync and bring share under 100%';
+    }
+    if (lockInfo.reason) tip += ' · ' + lockInfo.reason;
+    return '<span class="ntag ntag-over" title="' + esc(tip) + '">' + lockSvg + '<span>' + esc(label) + '</span></span>';
+  }
+  if (lockInfo.deferred) {
+    const defPools = Array.isArray(lockInfo.deferredPools) ? lockInfo.deferredPools : [];
+    const poolPrefix = defPools.length === 1
+      ? (defPools[0] === 'thirdParty' ? 'Claude ' : 'Gemini ')
+      : '';
+    const label = lang === 'zh'
+      ? (pendingShort ? '暂缓自动锁（待 ' + pendingShort + ' 同步）' : '暂缓自动锁（待全员同步）')
+      : (pendingShort ? 'Auto-lock held · awaiting ' + pendingShort : 'Auto-lock held · awaiting sync');
+    const tip = lang === 'zh'
+      ? poolPrefix + '当前估算已超额，但本轮已上报消耗较少，为防其他成员离线烧额度造成误锁已暂缓自动锁定；等待 ' + (pendingFull || '未同步成员') + ' 同步核实（管理员也可在后台手动锁定）'
+      : poolPrefix + 'Estimated over quota with low reported usage; auto-lock held to avoid false lock while awaiting ' + (pendingFull || 'unsynced members') + ' (manager can still lock manually)';
+    return '<span class="ntag ntag-warn ntag-lock-note" title="' + esc(tip) + '">' + clockSvg + '<span>' + esc(label) + '</span></span>';
+  }
+  if (opts && opts.showExempt && lockInfo.mode === 'unlocked') {
+    return '<span class="ntag ntag-good">' + esc(t('exemptTag')) + '</span>';
+  }
+  return '';
 }
 let lastBoardMembers = {};
 let pendingAdminTab = '';
