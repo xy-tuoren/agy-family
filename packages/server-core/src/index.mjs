@@ -181,10 +181,14 @@ export function createApp({
             : 'today';
         const detail = await buildMemberDetailPayload(db, memberId, { period, from, to, envDefaults, now });
         if (!detail) return jsonRes({ error: 'Member not found.' }, 404, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
+        const effectiveMin = resolveEffectiveMinClientVersion(settings.minClientVersion);
         if (access.viewer.authenticated && (access.viewer.isAdmin || access.viewer.memberId === memberId)) {
-          detail.versionReports = (await deviceVersionReports(db, resolveEffectiveMinClientVersion(settings.minClientVersion), memberId)).get(memberId) || [];
+          detail.versionReports = (await deviceVersionReports(db, effectiveMin, memberId)).get(memberId) || [];
+          if (!effectiveMin || !detail.versionReports.some((r) => r.status === 'blocked')) {
+            detail.recentIntegrityEvents = detail.recentIntegrityEvents.filter((e) => e.kind !== 'version.blocked');
+          }
         } else {
-          detail.recentIntegrityEvents = detail.recentIntegrityEvents.filter(e => e.kind !== 'version.blocked');
+          detail.recentIntegrityEvents = detail.recentIntegrityEvents.filter((e) => e.kind !== 'version.blocked');
         }
         return jsonRes({ ...detail, serverVersion: SERVER_VERSION }, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }

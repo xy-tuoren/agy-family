@@ -34,6 +34,7 @@ import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { cancelPendingSync, wakePendingSync, withClientSyncLock } from './pending-sync.mjs';
 import { assertCurrentClient, clientConfigDir, joinFamilyBoard, maybeRefreshSyncBinding, expiredUsageNotice, recoveryLimitNotice, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
 import {
+  assessClientVersion,
   checkPreInvocationVersionReminder,
   formatInlineVersionNotice,
   isVersionBlockedError,
@@ -483,6 +484,42 @@ function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
   return `🔒 agy-family 已拦截本次请求（0 Tokens）：${parts.join(' ')}`;
 }
 
+function resolveCurrentVersionState({ localVersion = HOOK_CLIENT_VERSION, lockSnap = null, lastRes = null } = {}) {
+  const lockCheckedAt = Number(lockSnap?.checkedAt || 0);
+  const lockHasMinVer = Boolean(lockSnap && typeof lockSnap.minClientVersion === 'string');
+  const lastResAt = Math.max(Number(lastRes?.syncedAt || 0), Number(lastRes?.versionBlockedAt || 0));
+  if (lockHasMinVer && lockCheckedAt >= lastResAt) {
+    return assessClientVersion({
+      localVersion,
+      serverVersion: lockSnap.serverVersion || lastRes?.serverVersion || '',
+      minClientVersion: lockSnap.minClientVersion,
+      blockedByMinVersion: false,
+    });
+  }
+  return assessClientVersion({
+    localVersion,
+    serverVersion: lastRes?.serverVersion || lockSnap?.serverVersion || '',
+    minClientVersion: lastRes?.minClientVersion || (lockHasMinVer ? lockSnap.minClientVersion : ''),
+    blockedByMinVersion: Boolean(lastRes?.blockedByMinVersion),
+  });
+}
+
+function isManagerRole({ lockSnap = null, lastRes = null, cfg = null } = {}) {
+  const role = String(lockSnap?.role || lastRes?.member?.role || cfg?.role || '').trim().toLowerCase();
+  return role === 'manager';
+}
+
+function formatVersionBlockedMessage({ versionInfo, cfg } = {}) {
+  const target = versionInfo?.target ? `v${versionInfo.target}` : '家庭组要求版本';
+  const local = versionInfo?.local ? `v${versionInfo.local}` : `v${HOOK_CLIENT_VERSION}`;
+  const link = boardLinkFromConfig(cfg);
+  return (
+    `🔒 agy-family 已拦截本次请求（0 Tokens）：当前客户端版本 ${local} 低于家庭组最低版本门禁 ${target}，用量同步已暂停。` +
+    `请先在终端运行 agy-family update && agy-family sync 升级并恢复同步后继续使用` +
+    `（或切换到自己的非家庭组 Google 账号，切号后自动放行；输入 /family 查看详情${link ? `：${link}` : ''}）。`
+  );
+}
+
 async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork = true }) {
   if (!cfg?.url || !cfg?.token) return null;
   const cached = readJsonSafe(lockStatePath);
@@ -504,6 +541,11 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
       syncedAt: lastResSyncedAt,
       checkedAt: Math.max(cachedAt, lastResSyncedAt),
       lock: lastResLock,
+      role: lastRes.member.role || cachedSnap?.role || null,
+      serverVersion: lastRes.serverVersion || cachedSnap?.serverVersion || '',
+      ...(typeof lastRes.minClientVersion === 'string' && lastResSyncedAt >= cachedAt
+        ? { minClientVersion: lastRes.minClientVersion }
+        : {}),
       quotaMode: lastRes.member.quotaMode,
       quotaStatus: lastRes.member.quotaStatus,
       quotaUsedPct: lastRes.member.quotaUsedPct,
@@ -515,7 +557,9 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
     };
   }
 
-  const currentlyLocked = isEffectiveLockActive(activeSnap?.lock, now);
+  const currentlyVersionBlocked =
+    resolveCurrentVersionState({ localVersion: HOOK_CLIENT_VERSION, lockSnap: activeSnap, lastRes }).level === 'blocked';
+  const currentlyLocked = isEffectiveLockActive(activeSnap?.lock, now) || currentlyVersionBlocked;
   const unsupportedAt = Number(cachedSnap?.unsupportedAt || 0);
   const errorAt = Number(cachedSnap?.errorAt || 0);
   const ttlMs = currentlyLocked ? LOCK_CHECK_TTL_LOCKED_MS : LOCK_CHECK_TTL_UNLOCKED_MS;
@@ -531,9 +575,12 @@ async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn
       const nextSnap = {
         url: cfg.url,
         memberId: res.data.memberId || cfg.memberId || null,
+        role: res.data.role || cachedSnap?.role || null,
         checkedAt: now,
         syncedAt: now,
         lock: res.data.lock,
+        serverVersion: typeof res.data.serverVersion === 'string' ? res.data.serverVersion : '',
+        minClientVersion: typeof res.data.minClientVersion === 'string' ? res.data.minClientVersion : '',
         quotaMode: res.data.quotaMode,
         quotaStatus: res.data.quotaStatus,
         quotaUsedPct: res.data.quotaUsedPct,
@@ -745,13 +792,21 @@ export async function handlePreInvocation(
       if (!personal) {
         return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
       }
+      return {};
+    }
+    const verInfo = resolveCurrentVersionState({ localVersion: HOOK_CLIENT_VERSION, lockSnap, lastRes });
+    if (verInfo.level === 'blocked' && !isManagerRole({ lockSnap, lastRes, cfg })) {
+      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
+      if (!personal) {
+        return buildLockBlockedResponse(formatVersionBlockedMessage({ versionInfo: verInfo, cfg }));
+      }
     }
     return {};
   }
 
   const cmd = parseFamilySlashCommand(payload.lastUserInput);
 
-  // Normal prompt (not a bare /family slash command): enforce active locks (0 tokens), or inject a non-blocking gentle reminder.
+  // Normal prompt (not a bare /family slash command): enforce active locks & minimum version gate (0 tokens), or inject a non-blocking gentle reminder.
   if (!cmd) {
     const cfg = readJsonSafe(cfgPath);
     const lastRes = readJsonSafe(lastResPath);
@@ -766,12 +821,30 @@ export async function handlePreInvocation(
       return {};
     }
 
+    const verInfo = resolveCurrentVersionState({ localVersion: HOOK_CLIENT_VERSION, lockSnap, lastRes });
+    if (verInfo.level === 'blocked' && !isManagerRole({ lockSnap, lastRes, cfg })) {
+      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
+      if (!personal) {
+        return buildLockBlockedResponse(formatVersionBlockedMessage({ versionInfo: verInfo, cfg }));
+      }
+      return {};
+    }
+
     if (!lastRes) return {};
 
+    const effectiveLastResForReminder =
+      verInfo.level === 'ok'
+        ? { ...lastRes, blockedByMinVersion: false, minClientVersion: verInfo.minClientVersion }
+        : {
+            ...lastRes,
+            serverVersion: verInfo.serverVersion || lastRes.serverVersion,
+            minClientVersion: verInfo.minClientVersion || lastRes.minClientVersion,
+            blockedByMinVersion: verInfo.level === 'blocked',
+          };
     const tryVersionReminder = () => {
       const verNotice = checkPreInvocationVersionReminder({
         localVersion: HOOK_CLIENT_VERSION,
-        lastRes,
+        lastRes: effectiveLastResForReminder,
         home,
         now,
       });

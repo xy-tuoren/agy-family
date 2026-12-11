@@ -3,7 +3,9 @@
 import { estimateCacheSavedUsd, isKnownModelRate } from '../../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../../core/src/protobuf.mjs';
 import { normalizeUsageSource, USAGE_SOURCES } from '../../../core/src/usage-sources.mjs';
+import { safeVersion } from '../../../core/src/version-recovery.mjs';
 import { resolveEffectiveMinClientVersion } from '../http-utils.mjs';
+import { compareSemverStr } from '../quota-alerts.mjs';
 import { MAX_FAMILY_MEMBERS } from '../schema.mjs';
 import { deviceCoverageSql } from '../usage-coverage.mjs';
 import { sendDedupedAlert } from '../webhooks.mjs';
@@ -39,6 +41,43 @@ import {
 
 function emptySourceTotals() {
   return Object.fromEntries(USAGE_SOURCES.map((source) => [source + 'Usd', 0]));
+}
+
+async function loadActiveVersionBlockedKeys(db, effectiveMin, memberId = null) {
+  const activeKeys = new Set();
+  if (!effectiveMin) return activeKeys;
+  try {
+    const rows = memberId
+      ? await db.all(
+          'SELECT member_id, device_id, blocked_version FROM device_version_state WHERE member_id = ? AND blocked_at IS NOT NULL AND success_at IS NULL',
+          [memberId],
+        )
+      : await db.all(
+          'SELECT member_id, device_id, blocked_version FROM device_version_state WHERE blocked_at IS NOT NULL AND success_at IS NULL',
+        );
+    for (const r of rows || []) {
+      const v = safeVersion(r.blocked_version);
+      if (!v || compareSemverStr(v, effectiveMin) < 0) {
+        activeKeys.add(`${r.member_id}\0${r.device_id}`);
+      }
+    }
+  } catch {
+    // Table may not exist on minimal fixture DBs; treat as empty.
+  }
+  return activeKeys;
+}
+
+function isVersionBlockedEventActive(ev, activeKeys) {
+  if (!ev || ev.kind !== 'version.blocked') return true;
+  if (!activeKeys || activeKeys.size === 0) return false;
+  if (ev.device_id) {
+    return activeKeys.has(`${ev.member_id}\0${ev.device_id}`);
+  }
+  const prefix = `${ev.member_id}\0`;
+  for (const key of activeKeys) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return false;
 }
 
 function sourceBreakdown(totals, pctSuffix = 'Pct') {
@@ -349,11 +388,16 @@ export async function buildBoardPayload(
   let integrityRows = [];
   try {
     integrityRows = await db.all(
-      'SELECT member_id, kind, severity, detected_at FROM integrity_events WHERE detected_at >= ?',
+      'SELECT member_id, device_id, kind, severity, detected_at FROM integrity_events WHERE detected_at >= ?',
       [integritySince],
     );
   } catch {
     integrityRows = [];
+  }
+  const effectiveMinClientVersion = resolveEffectiveMinClientVersion(settings.minClientVersion);
+  if ((integrityRows || []).some((ev) => ev.kind === 'version.blocked')) {
+    const activeBlockedKeys = await loadActiveVersionBlockedKeys(db, effectiveMinClientVersion);
+    integrityRows = (integrityRows || []).filter((ev) => isVersionBlockedEventActive(ev, activeBlockedKeys));
   }
   const integrityByMember = new Map();
   for (const ev of integrityRows || []) {
@@ -1088,10 +1132,23 @@ export async function buildMemberDetailPayload(
 
   let recentIntegrityEvents = [];
   try {
-    recentIntegrityEvents = await db.all(
-      'SELECT id, kind, severity, summary, detected_at FROM integrity_events WHERE member_id = ? ORDER BY detected_at DESC LIMIT 5',
+    const rawIntegrityRows = await db.all(
+      'SELECT id, member_id, device_id, kind, severity, summary, detected_at FROM integrity_events WHERE member_id = ? ORDER BY detected_at DESC LIMIT 10',
       [member.id],
     );
+    let filteredRows = rawIntegrityRows || [];
+    if (filteredRows.some((ev) => ev.kind === 'version.blocked')) {
+      const effectiveMin = resolveEffectiveMinClientVersion(settings.minClientVersion);
+      const activeBlockedKeys = await loadActiveVersionBlockedKeys(db, effectiveMin, member.id);
+      filteredRows = filteredRows.filter((ev) => isVersionBlockedEventActive(ev, activeBlockedKeys));
+    }
+    recentIntegrityEvents = filteredRows.slice(0, 5).map(({ id, kind, severity, summary, detected_at }) => ({
+      id,
+      kind,
+      severity,
+      summary,
+      detected_at,
+    }));
   } catch {
     recentIntegrityEvents = [];
   }
@@ -1104,6 +1161,8 @@ export async function buildMemberDetailPayload(
     quotaMode: quota.quotaMode,
     quotaStatus: subDetailMember ? subDetailMember.quotaStatus : quota.today.quotaStatus,
     quotaProvisional: Boolean(subDetailMember?.provisional),
+    quotaPct: quota.quotaPct,
+    subscriptionUsage: subDetailMember?.subscriptionUsage || null,
     capStatus: caps.capStatus,
     capReason: caps.capReason,
     resetAt: subDetailMember?.resetAt || null,

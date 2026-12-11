@@ -320,6 +320,7 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
   } = await import('../packages/cli/src/version-notice.mjs');
   const { createApp, SERVER_VERSION } = await import('../packages/server-core/src/index.mjs');
   const { createSqliteAdapter } = await import('../packages/server-node/src/db-sqlite.mjs');
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
   const { pushSyncPayload } = await import('../packages/core/src/sync.mjs');
 
   // 1. Strict semver sanitization blocks prompt-injection / malformed version strings
@@ -363,7 +364,7 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
     assert.equal(r3.injectSteps[0].systemMessage.metadata, undefined);
     assert.match(r3.injectSteps[0].systemMessage.systemMessage, /v9\.9\.9/);
 
-    // Escalation to 426 blocked bypasses 24h cooldown immediately!
+    // Escalation to 426 blocked: regular family member is HARD-BLOCKED (0 Tokens, terminate) on family account!
     const err426 = Object.assign(new Error('Client too old'), {
       status: 426,
       code: 'CLIENT_VERSION_TOO_OLD',
@@ -374,15 +375,80 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
 
     const tBlocked = t0 + OUTDATED_REMINDER_COOLDOWN_MS + 10_000;
     const rBlk1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping' }, { home, fetchFn: offlineFetch, now: tBlocked });
-    assert.equal(rBlk1.injectSteps[0].systemMessage.metadata, undefined);
-    assert.match(rBlk1.injectSteps[0].systemMessage.systemMessage, /同步已暂停/);
-    assert.match(rBlk1.injectSteps[0].systemMessage.systemMessage, /v9\.5\.0/);
+    assert.equal(rBlk1.terminationBehavior, 'terminate', 'Regular member below minClientVersion must be hard-blocked');
+    assert.match(rBlk1.injectSteps[0].errorMessage.userMessage, /已拦截.*v9\.5\.0.*agy-family update/);
 
-    // Blocked silent within 2h, fires again after 2h
-    const rBlk2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping2' }, { home, fetchFn: offlineFetch, now: tBlocked + 3_600_000 });
-    assert.deepEqual(rBlk2, {});
-    const rBlk3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping3' }, { home, fetchFn: offlineFetch, now: tBlocked + BLOCKED_REMINDER_COOLDOWN_MS + 1000 });
-    assert.match(rBlk3.injectSteps[0].systemMessage.systemMessage, /同步已暂停/);
+    // Mid-turn invocation (invocationNum > 0) is also hard-blocked!
+    const rBlkMid = await handlePreInvocation({ invocationNum: 1, lastUserInput: 'ping' }, { home, fetchFn: offlineFetch, now: tBlocked + 5_000 });
+    assert.equal(rBlkMid.terminationBehavior, 'terminate');
+    assert.match(rBlkMid.injectSteps[0].errorMessage.userMessage, /v9\.5\.0/);
+
+    // Personal (non-family) Google account passes through even when below minClientVersion!
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({
+        url: 'https://fam.example.com',
+        token: 'agf_test',
+        memberId: 'mem_1',
+        expectedEmailHash: hashEmailSha256('family@gmail.com'),
+      }),
+      'utf8',
+    );
+    const rPersonal = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'personal work', userEmail: 'personal@gmail.com' },
+      { home, fetchFn: offlineFetch, now: tBlocked + 6_000 },
+    );
+    assert.deepEqual(rPersonal, {}, 'Personal account must pass through when below minClientVersion');
+
+    // Family manager is exempt from hard-blocking and gets non-blocking 2h-cooldown reminder instead
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test', memberId: 'mem_1', role: 'manager' }),
+      'utf8',
+    );
+    const rMgr1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'mgr ping' }, { home, fetchFn: offlineFetch, now: tBlocked });
+    assert.equal(rMgr1.terminationBehavior, '', 'Manager below minClientVersion receives non-blocking reminder');
+    assert.equal(rMgr1.injectSteps[0].systemMessage.metadata, undefined);
+    assert.match(rMgr1.injectSteps[0].systemMessage.systemMessage, /同步已暂停/);
+    assert.match(rMgr1.injectSteps[0].systemMessage.systemMessage, /v9\.5\.0/);
+    const rMgr2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'mgr ping2' }, { home, fetchFn: offlineFetch, now: tBlocked + 3_600_000 });
+    assert.deepEqual(rMgr2, {});
+    const rMgr3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'mgr ping3' }, { home, fetchFn: offlineFetch, now: tBlocked + BLOCKED_REMINDER_COOLDOWN_MS + 1000 });
+    assert.match(rMgr3.injectSteps[0].systemMessage.systemMessage, /同步已暂停/);
+
+    // Restore regular member role and verify lowering minClientVersion via /api/member/status unblocks after TTL!
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test', memberId: 'mem_1' }),
+      'utf8',
+    );
+    const tAfterSupportBackoff = tBlocked + BLOCKED_REMINDER_COOLDOWN_MS + 15 * 60_000;
+    let statusMinVer = '9.5.0';
+    const dynamicStatusFetch = async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          memberId: 'mem_1',
+          role: 'member',
+          serverVersion: '9.9.9',
+          minClientVersion: statusMinVer,
+          lock: { locked: false },
+        }),
+        { status: 200 },
+      );
+    const rStillBlocked = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'still below 9.5.0' },
+      { home, fetchFn: dynamicStatusFetch, now: tAfterSupportBackoff },
+    );
+    assert.equal(rStillBlocked.terminationBehavior, 'terminate');
+
+    // Admin lowers minClientVersion to 0.6.40 -> within 15s locked TTL, member is immediately unblocked!
+    statusMinVer = '0.6.40';
+    const rUnblocked = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'try again after floor lowered' },
+      { home, fetchFn: dynamicStatusFetch, now: tAfterSupportBackoff + 16_000 },
+    );
+    assert.notEqual(rUnblocked.terminationBehavior, 'terminate', 'Lowering minClientVersion via status probe must unblock member within 15s');
 
     // 3. `/family` inline summary appends upgrade notice when board.serverVersion > local
     const mockFetch = async () =>

@@ -4935,6 +4935,24 @@ test('minimum client version gate: latest auto-follow mode, version selector opt
   assert.equal(board.rules.minClientVersionMode, 'latest');
   const bobBoardRow = board.members.find((m) => m.id === bob.member.id);
   assert.equal(bobBoardRow.updateDeviceCount, 1);
+  assert.equal(bobBoardRow.integrityFlags7d, 1);
+
+  // Member detail shows active version.blocked event while below gate
+  const bobDetailBlocked = await (await req(`/api/board/member/${bob.member.id}`, { headers: adminHeaders })).json();
+  assert.ok(bobDetailBlocked.recentIntegrityEvents.some((e) => e.kind === 'version.blocked'));
+
+  // Lowering minClientVersion to 0.6.52 immediately clears stale version.blocked from board risk count and member detail,
+  // while keeping historical audit record intact in /api/admin/overview
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { minClientVersion: '0.6.52' } });
+  const boardAfterLower = await (await req('/api/board?period=today', { headers: adminHeaders })).json();
+  assert.equal(boardAfterLower.members.find((m) => m.id === bob.member.id).integrityFlags7d, 0);
+  const bobDetailLowered = await (await req(`/api/board/member/${bob.member.id}`, { headers: adminHeaders })).json();
+  assert.equal(bobDetailLowered.recentIntegrityEvents.some((e) => e.kind === 'version.blocked'), false);
+  const ovAfterLower = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(ovAfterLower.integrityEvents.some((e) => e.kind === 'version.blocked' && e.member_id === bob.member.id));
+
+  // Restore latest for direct deviceVersionReports check
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { minClientVersion: 'latest' } });
 
   // Direct deviceVersionReports call also resolves 'latest' safely
   const directReports = await deviceVersionReports(db, 'latest', bob.member.id);
