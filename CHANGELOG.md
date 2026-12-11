@@ -2,6 +2,20 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.7.4] - 2026-12-11
+
+### Fixed
+- **Turn-boundary-only PreInvocation interception & clock-skew-immune lock cache** (`packages/cli/src/hook.mjs`, `packages/cli/src/client-state.mjs`, `packages/cli/bin/agy-family.mjs`, `packages/server-core/src/routes/sync.mjs`):
+  - Restricted `PreInvocation` hard blocks to clean turn boundaries (`invocationNum === 0`) so in-progress multi-step tool turns close cleanly instead of leaving broken trajectories or triggering 20+ consecutive `Error` loops in Antigravity Desktop IDE (e.g. Turbo mode).
+  - Synced `lock-state.json` on every CLI/background upload via `writeLockStateFromSyncResult`, separated local `checkedAt` from server `serverSyncedAt` so PC clock skew can never let an old lock snapshot override a newer unlock, included `member.role` on `POST /api/sync`, and increased locked `/api/member/status` timeout to `3000ms` (with `10s` error backoff).
+- **Context-compaction summary accounting & 0%-quota coverage** (`packages/core/src/scanner.mjs`, `packages/server-core/src/usage-coverage.mjs`):
+  - Included Antigravity context compaction / summarization LLM calls (`step_type = 23`) in local usage scans (`SCAN_CACHE_VERSION = 6`).
+  - Exempted `0%`-quota members with zero cycle usage from stalling family pool reconciliation (`quotaProvisional`), even if they have historical devices registered; any actual usage still immediately re-enters coverage and triggers over-quota protection.
+
+### Improved
+- **Three-state member presence (`online` / `idle` / `offline`)** (`packages/server-core/src/stats/board.mjs`, `packages/server-core/src/ui/`):
+  - Separated real-time online detection (`max(15 min, syncIntervalSeconds * 2)`) from the long-term silent alarm threshold (`offlineAlertHours`, default 48h), rendering distinct green (`online`), hollow muted (`idle`), and warn (`offline`) indicators across the dashboard, member details, and CSV export.
+
 ## [0.7.3] - 2026-12-11
 
 ### Fixed
