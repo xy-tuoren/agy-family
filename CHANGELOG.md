@@ -2,6 +2,22 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.7.3] - 2026-12-11
+
+### Fixed
+- **Sync 15-minute backoff death loop & frozen device coverage after single-chat deletion** (`packages/core/src/sync.mjs`, `packages/cli/src/client-state.mjs`, `packages/cli/src/pending-sync.mjs`, `packages/server-core/src/routes/sync.mjs`, `packages/core/src/scanner.mjs`, `packages/core/src/account.mjs`):
+  - Confirmed accepted rolled-back bucket fingerprints on the client so deleting or compacting a historical chat no longer traps `pending-buckets.json` in a 31-day retry loop while the server safely preserves high-water `MAX()` totals.
+  - Reset `pending-sync` backoff timer (`retry_at = 0`) whenever a new conversation turn finishes (`Stop` hook), and polled backoff sleeps in 5s slices so active sessions immediately resume syncing at `syncIntervalSeconds`.
+  - Stopped freezing `usageThroughAt` on non-material or past-hour rollbacks whose `MAX()` high-water mark is already locked in storage, and automatically rescued legacy `v0.6.43`–`v0.7.2` clients stuck in the 15-minute loop without requiring an immediate CLI upgrade.
+  - Added a `1500ms` SQLite `busy_timeout` on read-only conversation and IDE state DB scans to avoid transient Windows WAL checkpoint lock failures.
+- **Windows CLI-only active account verification (`#15`)** (`packages/core/src/system-credential.mjs`, `packages/core/src/account.mjs`, `packages/core/src/quota.mjs`, `packages/core/src/sync.mjs`, `packages/cli/bin/agy-family.mjs`):
+  - Extracted a zero-cycle read-only OS credential reader (`system-credential.mjs`) and added a Windows Credential Manager (`gemini:antigravity`) fallback to `detectLocalActiveAccountHash` and `readLocalActiveEmailHint` when IDE/CLI token files are absent, without touching `family-quota-auth.json` or triggering macOS Keychain prompts.
+  - Cached only the SHA-256 email hash in `active-account.json` (`systemCred`, 5-minute TTL + instant invalidation when `%APPDATA%\Antigravity\credential-user-scope` changes; manual `sync` / `sync --dry-run` always reads live) and recorded captured `statusLine` email hashes into the local cache.
+
+### Improved
+- **Structured quota hover popover card** (`packages/server-core/src/ui/markup.mjs`, `packages/server-core/src/ui/styles-modals.mjs`, `packages/server-core/src/ui/script-board.mjs`, `packages/server-core/src/ui/script-controls.mjs`):
+  - Replaced native browser `title` tooltips on member quota bars with a themed `#agfTipCard` popover displaying dual Gemini/Claude pool breakdown bars, lock state, pending sync notes, and automatic cleanup on table re-render.
+
 ## [0.7.2] - 2026-12-10
 
 ### Added
