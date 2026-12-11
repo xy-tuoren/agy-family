@@ -714,7 +714,7 @@ async function loadMemberDetail(memberId, opts) {
           '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '模型占比与设备' : 'Models & devices') + '</h4>' + card3Meta + '</div>' +
           modRows +
           '<div class="detail-dev-dock">' +
-            renderVersionReports(d.versionReports, false) + devRows +
+            renderVersionReports((d.versionReports || []).filter((r) => r.status === 'blocked' || r.status === 'update'), false) + devRows +
             card3Bottom +
           '</div>' +
         '</div>' +
