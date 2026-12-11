@@ -955,14 +955,19 @@ function updateBatchQuotaVisuals() {
   box.classList.toggle('is-over', st.isOver || st.hasInvalid);
   const statEl = box.querySelector('[data-qbar-stat]');
   if (statEl) {
-    statEl.className = 'quota-budget-stat mono ' + (st.isOver || st.hasInvalid ? 'is-over' : rem === 0 ? 'is-full' : '');
+    statEl.className = 'quota-budget-pill mono ' + (st.isOver || st.hasInvalid ? 'is-over' : rem === 0 ? 'is-full' : '');
     statEl.textContent = st.hasInvalid
-      ? (lang === 'zh' ? '存在无效配额数值（需 0–100）' : 'Invalid value (0–100)')
+      ? (lang === 'zh' ? '无效数值 (0–100)' : 'Invalid (0–100)')
       : st.isOver
-        ? (lang === 'zh' ? '总计 ' + st.pinnedTotal + '% / 100% · 超出 +' + overBy + '%' : 'Total ' + st.pinnedTotal + '% / 100% · over +' + overBy + '%')
+        ? (lang === 'zh' ? st.pinnedTotal + '% / 100% · 超出 +' + overBy + '%' : st.pinnedTotal + '% / 100% · +' + overBy + '%')
         : rem === 0
-          ? (lang === 'zh' ? '已分配 100% / 100% · 剩余可调 0%' : 'Allocated 100% / 100% · 0% left')
-          : (lang === 'zh' ? '已指定 ' + st.pinnedTotal + '% / 100% · 剩余可调 ' + rem + '%' : st.pinnedTotal + '% / 100% · ' + rem + '% left');
+          ? (lang === 'zh' ? '已分配 100% · 剩余 0%' : '100% allocated')
+          : (lang === 'zh' ? '已分配 ' + st.pinnedTotal + '% · 剩余 ' + rem + '%' : st.pinnedTotal + '% · ' + rem + '% left');
+  }
+  let lastNonZeroIdx = -1;
+  for (let i = 0; i < active.length; i++) {
+    const it = st.items[i];
+    if (it && it.valid && it.quotaPct > 0) lastNonZeroIdx = i;
   }
   let cum = 0;
   const showHandles = !st.hasInvalid && !st.isOver;
@@ -974,6 +979,7 @@ function updateBatchQuotaVisuals() {
     if (segEl) {
       const w = val > 0 ? roundQuota1(val * scale) : 0;
       segEl.style.width = w + '%';
+      segEl.classList.toggle('is-last-seg', i === lastNonZeroIdx);
       segEl.title = m.name + ' ' + val + '%';
     }
     cum = roundQuota1(cum + val);
@@ -982,8 +988,16 @@ function updateBatchQuotaVisuals() {
       const isTail = i === active.length - 1;
       const visible = showHandles && (!isTail || st.pinnedTotal < 100);
       handleEl.style.display = visible ? 'flex' : 'none';
-      handleEl.style.left = Math.max(0, Math.min(100, cum)) + '%';
+      handleEl.style.setProperty('--h-pct', Math.max(0, Math.min(100, cum)) + '%');
       const nextM = active[i + 1];
+      const nextIt = st.items[i + 1];
+      const nextVal = nextIt && nextIt.valid && nextIt.quotaPct !== null ? nextIt.quotaPct : 0;
+      const tipEl = handleEl.querySelector('.quota-bar-tip');
+      if (tipEl) {
+        tipEl.textContent = nextM
+          ? m.name + ' ' + val + '% · ' + nextM.name + ' ' + nextVal + '%'
+          : m.name + ' ' + val + '%';
+      }
       handleEl.title = nextM
         ? (lang === 'zh' ? '拖动调整 ' + m.name + ' 与 ' + nextM.name + ' 的份额' : 'Drag to adjust ' + m.name + ' / ' + nextM.name)
         : (lang === 'zh' ? '拖动调整 ' + m.name + ' 占比' : 'Drag to adjust ' + m.name);
@@ -1004,7 +1018,11 @@ function updateBatchQuotaVisuals() {
   }
   for (const it of st.items) {
     const inp = box.querySelector('input[data-batch-qid="' + it.id + '"]');
-    if (inp) inp.classList.toggle('is-invalid', !it.valid || st.isOver);
+    const bad = !it.valid || st.isOver;
+    if (inp) {
+      inp.classList.toggle('is-invalid', bad);
+      inp.closest('.quota-batch-inp-wrap')?.classList.toggle('is-invalid', bad);
+    }
   }
   const saveBtn = document.getElementById('saveBatchQuotaBtn');
   if (saveBtn) saveBtn.disabled = st.hasInvalid || st.isOver;
@@ -1016,17 +1034,19 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
   const active = getBatchActiveMembers();
   if (!active.length && (previewRaw === undefined || String(previewRaw).trim() === '')) {
     batchQuotaOpen = false;
+    box.classList.remove('is-batch');
     box.style.display = 'none';
     return;
   }
   if (active.length < 2) batchQuotaOpen = false;
+  box.classList.toggle('is-batch', batchQuotaOpen);
 
   if (batchQuotaOpen) {
     const segsHtml = active.map((m) =>
       '<div class="quota-budget-seg" data-qbar-seg="' + esc(m.id) + '" style="width:0%;background:' + esc(m.color || 'var(--primary)') + '"></div>',
     ).join('');
     const handlesHtml = active.map((m, idx) =>
-      '<button type="button" class="quota-bar-handle" data-qbar-handle="' + idx + '" aria-label="' + esc(m.name) + '"><span class="quota-bar-handle-grip"></span></button>',
+      '<button type="button" class="quota-bar-handle" data-qbar-handle="' + idx + '" aria-label="' + esc(m.name) + '"><span class="quota-bar-tip mono"></span><span class="quota-bar-handle-grip"></span></button>',
     ).join('');
     const rowsHtml = active.map((m) => {
       const val = Object.prototype.hasOwnProperty.call(batchQuotaDraft, m.id)
@@ -1042,24 +1062,28 @@ function renderAdminQuotaSummaryBar(previewId, previewRaw) {
         '<input class="quota-batch-range" type="range" min="0" max="100" step="1" data-batch-range="' + esc(m.id) + '" value="' + numVal + '" style="--q-color:' + esc(col) + ';--q-pct:' + numVal + '%" aria-label="' + esc(m.name) + '" />' +
       '</div>';
     }).join('');
+    const eqSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5.5H13.5M2.5 10.5H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     box.style.display = 'flex';
     box.innerHTML =
       '<div class="quota-budget-head">' +
-        '<span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整成员配额' : 'Batch edit member quotas') + '</span>' +
-        '<span class="quota-budget-head-right"><span class="quota-budget-stat mono" data-qbar-stat></span></span>' +
+        '<span class="quota-budget-title-wrap"><span class="quota-budget-title">' + esc(lang === 'zh' ? '批量调整配额' : 'Batch edit quotas') + '</span><span class="quota-batch-sub">' + esc(lang === 'zh' ? '拖动彩条分隔点或滑块，总计 ≤ 100%' : 'Drag dividers or sliders · total ≤ 100%') + '</span></span>' +
+        '<span class="quota-budget-head-right"><span class="quota-budget-pill mono" data-qbar-stat></span></span>' +
       '</div>' +
       '<div class="quota-bar-wrap" data-qbar-wrap>' +
         '<div class="quota-budget-track is-interactive" data-qbar-track>' + segsHtml + '</div>' +
         '<div class="quota-bar-handles" data-qbar-handles>' + handlesHtml + '</div>' +
       '</div>' +
-      '<div class="quota-batch-hint">' + esc(lang === 'zh' ? '拖动彩条分隔点或下方滑块即可实时调配（总计自动保持 ≤ 100%）' : 'Drag dividers on the bar or any member slider to rebalance (total stays ≤ 100%)') + '</div>' +
       '<div class="quota-batch-panel">' +
         '<div class="quota-batch-grid">' + rowsHtml + '</div>' +
         '<div class="quota-batch-actions">' +
-          '<button type="button" class="btn btn-sm btn-primary" id="saveBatchQuotaBtn">' + esc(lang === 'zh' ? '保存全部' : 'Save all') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="equalBatchQuotaBtn">' + esc(lang === 'zh' ? '一键均分' : 'Split evenly') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="cancelBatchQuotaBtn">' + esc(t('cancel')) + '</button>' +
-          '<span data-batch-err style="font-size:11px;color:var(--danger)"></span>' +
+          '<div class="quota-batch-actions-left">' +
+            '<button type="button" class="btn btn-sm quota-equal-btn" id="equalBatchQuotaBtn">' + eqSvg + '<span>' + esc(lang === 'zh' ? '一键均分' : 'Split evenly') + '</span></button>' +
+            '<span data-batch-err style="font-size:11px;color:var(--danger)"></span>' +
+          '</div>' +
+          '<div class="quota-batch-actions-right">' +
+            '<button type="button" class="btn btn-sm" id="cancelBatchQuotaBtn">' + esc(t('cancel')) + '</button>' +
+            '<button type="button" class="btn btn-sm btn-primary" id="saveBatchQuotaBtn">' + esc(lang === 'zh' ? '保存全部' : 'Save all') + '</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
     updateBatchQuotaVisuals();

@@ -1410,27 +1410,67 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     margin-left: auto;
     flex-wrap: wrap;
   }
+  .quota-budget-box.is-batch {
+    padding: 12px 14px;
+    border-radius: var(--r-lg);
+    gap: 10px;
+  }
+  .quota-budget-title-wrap {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .quota-batch-sub {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .quota-budget-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.45;
+    background: var(--surface-strong);
+    color: var(--body);
+  }
+  .quota-budget-pill.is-full {
+    background: var(--good-bg);
+    color: var(--good);
+    font-weight: 600;
+  }
+  .quota-budget-pill.is-over {
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-weight: 600;
+  }
   .quota-batch-panel {
-    margin-top: 4px;
-    padding-top: 8px;
-    border-top: 1px solid var(--hairline-soft);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .quota-bar-wrap {
     position: relative;
-    padding: 5px 0;
+    padding: 6px 0 4px;
     user-select: none;
     -webkit-user-select: none;
   }
   .quota-budget-track.is-interactive {
-    height: 14px;
+    height: 10px;
     gap: 0;
-    box-shadow: inset 0 0 0 1px var(--hairline);
+    background: var(--surface-strong);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .07);
   }
   .quota-budget-track.is-interactive .quota-budget-seg {
     min-width: 0;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .18) 0%, rgba(0, 0, 0, .04) 100%);
+    box-shadow: inset -1.5px 0 0 var(--surface-card);
+  }
+  .quota-budget-track.is-interactive .quota-budget-seg.is-last-seg {
+    box-shadow: none;
   }
   .quota-bar-wrap.is-dragging .quota-budget-seg,
   .quota-bar-wrap.is-dragging .quota-bar-handle {
@@ -1443,9 +1483,10 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   }
   .quota-bar-handle {
     position: absolute;
-    top: 50%;
-    width: 20px;
-    height: 26px;
+    top: calc(50% + 1px);
+    left: clamp(5px, var(--h-pct, 0%), calc(100% - 5px));
+    width: 18px;
+    height: 24px;
     transform: translate(-50%, -50%);
     display: flex;
     align-items: center;
@@ -1459,13 +1500,17 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     border: none;
     padding: 0;
   }
+  .quota-bar-handle:hover,
+  .quota-bar-handle.is-active {
+    z-index: 4;
+  }
   .quota-bar-handle-grip {
-    width: 10px;
-    height: 20px;
-    border-radius: 5px;
+    width: 8px;
+    height: 18px;
+    border-radius: 4px;
     background: var(--surface-card);
-    border: 1.5px solid var(--hairline-strong);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+    border: 1px solid color-mix(in srgb, var(--ink) 20%, var(--hairline));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .14), 0 2px 5px rgba(0, 0, 0, .08);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1473,10 +1518,10 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   }
   .quota-bar-handle-grip::after {
     content: '';
-    width: 2px;
-    height: 8px;
+    width: 1.5px;
+    height: 7px;
     border-radius: 1px;
-    background: var(--muted);
+    background: var(--muted-soft);
     transition: background .12s ease;
   }
   .quota-bar-handle:hover .quota-bar-handle-grip,
@@ -1484,7 +1529,7 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .quota-bar-handle.is-active .quota-bar-handle-grip {
     border-color: var(--primary);
     transform: scale(1.08);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent), 0 1px 4px rgba(0, 0, 0, .2);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent), 0 1px 4px rgba(0, 0, 0, .2);
   }
   .quota-bar-handle:hover .quota-bar-handle-grip::after,
   .quota-bar-handle:focus-visible .quota-bar-handle-grip::after,
@@ -1494,38 +1539,63 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .quota-bar-handle:focus-visible {
     outline: none;
   }
-  .quota-batch-hint {
-    font-size: 10.5px;
-    line-height: 1.35;
-    color: var(--muted);
+  .quota-bar-tip {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    transform: translate(-50%, 2px);
+    padding: 2px 7px;
+    border-radius: var(--r-xs);
+    background: var(--ink);
+    color: var(--surface-card);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+    transition: opacity .12s ease, transform .12s ease;
+  }
+  .quota-bar-handle:hover .quota-bar-tip,
+  .quota-bar-handle:focus-visible .quota-bar-tip,
+  .quota-bar-handle.is-active .quota-bar-tip {
+    opacity: 1;
+    transform: translate(-50%, 0);
   }
   .quota-batch-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px 10px;
+    gap: 8px 10px;
   }
   .quota-batch-row {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 7px 9px 8px;
-    border-radius: var(--r-sm);
+    gap: 9px;
+    padding: 9px 11px 10px;
+    border-radius: var(--r-md);
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     min-width: 0;
+    transition: border-color .14s ease, box-shadow .14s ease;
+  }
+  .quota-batch-row:hover,
+  .quota-batch-row:focus-within {
+    border-color: var(--hairline-strong);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .04);
   }
   .quota-batch-row-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
   }
   .quota-batch-name {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
+    gap: 6px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--ink);
     min-width: 0;
@@ -1534,31 +1604,53 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .quota-batch-inp-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    flex-shrink: 0;
-  }
-  .quota-batch-inp-wrap input {
-    width: 62px;
-    padding: 2px 6px;
-    font-size: 11.5px;
-    text-align: right;
+    gap: 2px;
+    height: 24px;
+    padding: 0 7px 0 4px;
     border-radius: var(--r-sm);
     border: 1px solid var(--hairline);
     background: var(--canvas-soft);
-    color: var(--ink);
+    flex-shrink: 0;
+    transition: border-color .14s ease, box-shadow .14s ease, background .14s ease;
   }
-  .quota-batch-inp-wrap input.is-invalid {
+  .quota-batch-inp-wrap:focus-within {
+    border-color: var(--primary);
+    background: var(--surface-card);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 14%, transparent);
+  }
+  .quota-batch-inp-wrap.is-invalid {
     border-color: var(--danger);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 14%, transparent);
+  }
+  .quota-batch-inp-wrap input {
+    width: 40px;
+    padding: 0 2px;
+    font-size: 11.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    outline: none;
+    box-shadow: none;
+    -moz-appearance: textfield;
+  }
+  .quota-batch-inp-wrap input::-webkit-outer-spin-button,
+  .quota-batch-inp-wrap input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
   .quota-batch-unit {
     font-size: 10.5px;
     color: var(--muted);
+    user-select: none;
   }
   .quota-batch-range {
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: 6px;
+    height: 4px;
     border-radius: var(--r-pill);
     background: linear-gradient(
       to right,
@@ -1569,15 +1661,15 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
     );
     outline: none;
     cursor: pointer;
-    margin: 2px 0 0;
+    margin: 2px 0;
     padding: 0;
     border: none;
   }
   .quota-batch-range::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 15px;
-    height: 15px;
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     background: var(--surface-card);
     border: 2px solid var(--q-color, var(--primary));
@@ -1587,15 +1679,16 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   }
   .quota-batch-range::-webkit-slider-thumb:hover {
     transform: scale(1.12);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--q-color, var(--primary)) 22%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--q-color, var(--primary)) 20%, transparent), 0 1px 3px rgba(0, 0, 0, .2);
   }
   .quota-batch-range:active::-webkit-slider-thumb {
     cursor: grabbing;
-    transform: scale(1.15);
+    transform: scale(1.14);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--q-color, var(--primary)) 22%, transparent), 0 1px 4px rgba(0, 0, 0, .22);
   }
   .quota-batch-range::-moz-range-thumb {
-    width: 15px;
-    height: 15px;
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     background: var(--surface-card);
     border: 2px solid var(--q-color, var(--primary));
@@ -1605,8 +1698,22 @@ export const STYLES_MODALS = `  /* Expanded Row 3-Col Sub-Pane */
   .quota-batch-actions {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 2px;
+  }
+  .quota-batch-actions-left,
+  .quota-batch-actions-right {
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+  }
+  .quota-equal-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .quota-unlock-check {
     display: flex;
