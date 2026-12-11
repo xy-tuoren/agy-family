@@ -2,6 +2,18 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.58] - 2026-12-10
+
+### Added
+- **Searchable minimum client version selector & dynamic `latest` auto-follow gate** (`packages/server-core/src/http-utils.mjs`, `packages/server-core/src/routes/admin.mjs`, `packages/server-core/src/routes/sync.mjs`, `packages/server-core/src/version-reports.mjs`, `packages/server-core/src/stats/board.mjs`, `packages/server-core/src/index.mjs`, `packages/server-core/src/ui/`):
+  - Upgraded the Admin Console minimum client version input (`#setMinClientVer`) into a searchable combobox supporting quick presets (`不限制 / Unrestricted`, `最新版本 (latest)`), live type-to-filter across versions/keywords, keyboard navigation (`ArrowDown`/`ArrowUp`/`Enter`/`Escape`), custom semver input, one-click clear, and live device counts per version.
+  - Added backend `"latest"` support for `settings.minClientVersion`: persists `"latest"` so the gate automatically tracks future server upgrades while resolving to the concrete `SERVER_VERSION` semver across `POST /api/sync`, `GET /api/member/status`, `GET /api/board`, and `deviceVersionReports` for 100% client compatibility.
+  - Exposed `effectiveMinClientVersion` and `clientVersionOptions` (merged from `SERVER_VERSION`, live member/device versions with device counts, and recent milestone releases) on `GET /api/admin/overview`, along with an inline contextual hint showing how many registered devices fall below the selected gate.
+
+### Fixed
+- **Admin overview lock state parity** (`packages/server-core/src/routes/admin.mjs`):
+  - Passed `quotaPct` and `subscriptionUsage` into `evaluateMemberLockState` during `GET /api/admin/overview` so per-pool and `0%` auto-lock states in the admin console match the board and sync endpoints.
+
 ## [0.6.57] - 2026-12-10
 
 ### Added

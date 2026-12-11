@@ -394,12 +394,12 @@ function applyI18n() {
   if (typeof syncMinClientVerUi === 'function') syncMinClientVerUi();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.57');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.58');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.57';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.58';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -417,7 +417,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.57').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.58').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
