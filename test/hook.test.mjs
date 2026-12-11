@@ -808,49 +808,75 @@ test('openUrlInSystemBrowser fixes Windows PowerShell URL launch and /family ope
     'https://agy-family.example.com/auth/enter?t=agt_123',
   );
 
-  // 2. Windows PowerShell launch uses $env:AGY_FAMILY_OPEN_URL (not broken `-Command "param($u) ..." <url>`)
+  // 2. Windows primary uses synchronous rundll32 url.dll,FileProtocolHandler (fast, survives hook exit)
   const calls = [];
-  const fakeSpawn = (cmd, argv, opts) => {
-    calls.push({ cmd, argv, opts });
-    return { on() {}, unref() {} };
-  };
   const winUrl = 'https://agy-family.example.com/auth/enter?t=agt_win_ok';
   assert.equal(
     openUrlInSystemBrowser(winUrl, {
       platform: 'win32',
       env: { SystemRoot: 'C:\\Windows' },
-      spawnFn: fakeSpawn,
+      spawnSyncFn: (cmd, argv, opts) => {
+        calls.push({ cmd, argv, opts });
+        return { status: 0, error: null, signal: null };
+      },
       resolvePowerShell: () => 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     }),
     true,
   );
   assert.equal(calls.length, 1);
-  assert.match(calls[0].cmd, /powershell\.exe$/i);
-  assert.ok(calls[0].argv.includes('Start-Process -FilePath $env:AGY_FAMILY_OPEN_URL'));
-  assert.ok(!calls[0].argv.includes(winUrl), 'URL must be passed via env var, not trailing -Command arg');
-  assert.equal(calls[0].opts.env.AGY_FAMILY_OPEN_URL, winUrl);
+  assert.match(calls[0].cmd, /rundll32\.exe$/i);
+  assert.deepEqual(calls[0].argv, ['url.dll,FileProtocolHandler', winUrl]);
   assert.equal(calls[0].opts.windowsHide, true);
 
-  // 3. Windows fallback to rundll32 when PowerShell is unavailable
+  // 3. Windows falls back to synchronous PowerShell ($env:AGY_FAMILY_OPEN_URL) if rundll32 fails, then cmd start
   calls.length = 0;
   assert.equal(
     openUrlInSystemBrowser(winUrl, {
       platform: 'win32',
       env: { SystemRoot: 'C:\\Windows' },
-      spawnFn: fakeSpawn,
+      spawnSyncFn: (cmd, argv, opts) => {
+        calls.push({ cmd, argv, opts });
+        if (/rundll32\.exe$/i.test(cmd)) return { status: 1, error: null, signal: null };
+        return { status: 0, error: null, signal: null };
+      },
+      resolvePowerShell: () => 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    }),
+    true,
+  );
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].cmd, /powershell\.exe$/i);
+  assert.ok(calls[1].argv.includes('Start-Process -FilePath $env:AGY_FAMILY_OPEN_URL'));
+  assert.ok(!calls[1].argv.includes(winUrl), 'URL must be passed via env var, not trailing -Command arg');
+  assert.equal(calls[1].opts.env.AGY_FAMILY_OPEN_URL, winUrl);
+  assert.equal(calls[1].opts.windowsHide, true);
+
+  calls.length = 0;
+  assert.equal(
+    openUrlInSystemBrowser(winUrl, {
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows' },
+      spawnSyncFn: (cmd, argv, opts) => {
+        calls.push({ cmd, argv, opts });
+        if (/cmd\.exe$/i.test(cmd)) return { status: 0, error: null, signal: null };
+        return { status: 1, error: null, signal: null };
+      },
       resolvePowerShell: () => null,
     }),
     true,
   );
-  assert.match(calls[0].cmd, /rundll32\.exe$/i);
-  assert.deepEqual(calls[0].argv, ['url.dll,FileProtocolHandler', winUrl]);
+  assert.match(calls[1].cmd, /cmd\.exe$/i);
+  assert.deepEqual(calls[1].argv, ['/d', '/s', '/c', 'start', '', winUrl]);
 
   // 4. macOS & headless Linux handling
   calls.length = 0;
-  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'darwin', env: {}, spawnFn: fakeSpawn }), true);
+  const okSpawn = (cmd, argv, opts) => {
+    calls.push({ cmd, argv, opts });
+    return { status: 0, error: null, signal: null };
+  };
+  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'darwin', env: {}, spawnSyncFn: okSpawn }), true);
   assert.equal(calls[0].cmd, '/usr/bin/open');
   assert.deepEqual(calls[0].argv, [winUrl]);
-  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'linux', env: {}, spawnFn: fakeSpawn }), false);
+  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'linux', env: {}, spawnSyncFn: okSpawn }), false);
 
   // 5. /family open triggers openBrowser automatically; /family open --link prints link without opening browser
   const home = mkdtempSync(join(tmpdir(), 'agf-open-hook-'));

@@ -1,5 +1,8 @@
-// Cross-platform system browser launcher with strict URL validation and Windows PowerShell safety.
-import { spawn } from 'node:child_process';
+// Cross-platform system browser launcher with strict URL validation.
+// Uses synchronous `spawnSync` so short-lived PreInvocation hooks wait for the OS shell
+// to hand off the URL before exiting (avoiding Windows Job Object process-tree teardown
+// that kills slow async PowerShell children mid-startup).
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { resolvePowerShellBinary } from '../../core/src/index.mjs';
 
@@ -20,31 +23,48 @@ export function validateBrowserUrl(rawUrl) {
   return parsed.toString();
 }
 
+function succeeded(res) {
+  return Boolean(res && !res.error && !res.signal && res.status === 0);
+}
+
 export function openUrlInSystemBrowser(
   targetUrl,
   {
     platform = process.platform,
     env = process.env,
-    spawnFn = spawn,
+    spawnSyncFn = spawnSync,
     resolvePowerShell = resolvePowerShellBinary,
   } = {},
 ) {
   const safeUrl = validateBrowserUrl(targetUrl);
   try {
     if (platform === 'darwin') {
-      const child = spawnFn('/usr/bin/open', [safeUrl], { detached: true, stdio: 'ignore' });
-      child?.on?.('error', () => {});
-      child?.unref?.();
-      return true;
+      const res = spawnSyncFn('/usr/bin/open', [safeUrl], {
+        stdio: 'ignore',
+        timeout: 5000,
+      });
+      return succeeded(res);
     }
     if (platform === 'win32') {
+      const sysRoot = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+      // 1. Primary: native Win32 ShellExecute via rundll32 (~40ms, zero .NET startup,
+      //    no cmd.exe metacharacter parsing, safe because validateBrowserUrl strictly
+      //    restricts to http(s) URLs).
+      const rundllRes = spawnSyncFn(
+        join(sysRoot, 'System32', 'rundll32.exe'),
+        ['url.dll,FileProtocolHandler', safeUrl],
+        {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: 5000,
+        },
+      );
+      if (succeeded(rundllRes)) return true;
+
+      // 2. Fallback: synchronous PowerShell Start-Process reading URL from env var.
       const ps = resolvePowerShell({ env, platform });
       if (ps) {
-        // Pass the URL via environment variable rather than trailing `-Command` args:
-        // PowerShell concatenates `-Command` tokens into one script string, so `param($u) ... $u`
-        // leaves `$u` empty and fails silently. Reading `$env:AGY_FAMILY_OPEN_URL` avoids both
-        // argument splitting and shell metacharacter injection.
-        const child = spawnFn(
+        const psRes = spawnSyncFn(
           ps,
           [
             '-NoProfile',
@@ -55,37 +75,35 @@ export function openUrlInSystemBrowser(
             'Start-Process -FilePath $env:AGY_FAMILY_OPEN_URL',
           ],
           {
-            detached: true,
             stdio: 'ignore',
             windowsHide: true,
+            timeout: 8000,
             env: { ...env, AGY_FAMILY_OPEN_URL: safeUrl },
           },
         );
-        child?.on?.('error', () => {});
-        child?.unref?.();
-        return true;
+        if (succeeded(psRes)) return true;
       }
-      const sysRoot = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
-      const child = spawnFn(
-        join(sysRoot, 'System32', 'rundll32.exe'),
-        ['url.dll,FileProtocolHandler', safeUrl],
+
+      // 3. Final fallback: cmd.exe `start` (safe because validateBrowserUrl rejects & | ^ < > " ' whitespace).
+      const cmdRes = spawnSyncFn(
+        join(sysRoot, 'System32', 'cmd.exe'),
+        ['/d', '/s', '/c', 'start', '', safeUrl],
         {
-          detached: true,
           stdio: 'ignore',
           windowsHide: true,
+          timeout: 5000,
         },
       );
-      child?.on?.('error', () => {});
-      child?.unref?.();
-      return true;
+      return succeeded(cmdRes);
     }
     if (!env.DISPLAY && !env.WAYLAND_DISPLAY) {
       return false;
     }
-    const child = spawnFn('xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
-    child?.on?.('error', () => {});
-    child?.unref?.();
-    return true;
+    const res = spawnSyncFn('xdg-open', [safeUrl], {
+      stdio: 'ignore',
+      timeout: 5000,
+    });
+    return succeeded(res);
   } catch {
     return false;
   }
