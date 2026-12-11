@@ -17,7 +17,7 @@
 > A Google Family Group (up to 6 members) shares one Antigravity quota pool, yet Google **only shows total remaining quota — never who used how much**. When the shared pool drains early, nobody can tell who went over their fair share.
 >
 > **What `agy-family` does:**
-> Each member runs a zero-dependency local client that reads **numeric usage stats only** (hour buckets, models, token counts, reference USD) into your private group dashboard so everyone can see per-member usage, pool share, and fair-use caps — **prompts, replies, code, and Google credentials never leave your device**.
+> Each member runs a zero-dependency local client that reads **numeric usage stats only** (hour buckets, models, token counts, reference USD) into your private group dashboard so everyone can see per-member usage, pool share, and fair-use caps — and can optionally **auto-interrupt over-quota requests** before they hit the model with a clear reset countdown. **Prompts, replies, code, and Google credentials never leave your device.**
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
@@ -41,10 +41,28 @@
 ## Pain Points Solved
 
 - **Pool drained with no visibility → Dual-pool Gemini / Claude tracking**: Tracks **Antigravity 2.0 Desktop App, IDE, `agy` CLI**, plus **Orca / T3 Code / standalone ACP** against the shared 5h / weekly pools with independent Gemini and Claude progress bars (distinguishing `Full` at 100% from `Over`), supports **`0%` web-only members** who don't use Antigravity, and sends optional Webhook alerts (Feishu / DingTalk / WeCom / Telegram / Discord).
-- **Alerts alone can't stop runaway spend → Zero-token client interception &amp; per-pool enforcement**: Configurable 3-tier policy in Admin Console (default notify-only / manual lock / **`auto-lock`**). When enabled, confirmed over-quota requests are blocked locally via `PreInvocation` hook (**0 tokens**) with a clear countdown notice; in dual-pool mode, exceeding only Claude pauses Claude while still allowing explicit Gemini models, and switching to a personal Google account always passes through.
+- **Alerts alone can't stop runaway spend → Automatic over-quota interception &amp; per-pool enforcement**: Configurable 3-tier policy in Admin Console (default notify-only / manual lock / **`auto-lock`**). When enabled, over-quota requests are interrupted locally via `PreInvocation` hook before reaching the model with a clear countdown notice; in dual-pool mode, exceeding one pool pauses only that pool while allowing explicit models from the healthy pool, and switching to a personal Google account always passes through.
 - **Privacy worries → Numeric stats only, auditable anytime**: Extracts only hour buckets, models, tokens, and reference USD strictly read-only. **Prompts, replies, code, file paths, and Google credentials never leave your device.** Verify exact payloads anytime with `agy-family audit`.
 - **Account switching, tampering &amp; lock bypass → Auto-skip &amp; anti-tamper reconciliation**: Pauses reporting automatically when switched to a non-family Gmail; protects totals with server-side high-water locks, delete-tamper detection, multi-drop anomaly attribution, hook-bypass alerts (`lock.bypassed`), and per-device version reminders / `426` version gating.
 - **No server budget needed → Zero-cost self-hosting**: Single zero-dependency package running comfortably on **Cloudflare Workers + D1 Free Tier** or self-hosted via **Docker / Node.js SQLite**.
+
+---
+
+## Over-Quota Auto-Interception (Client Request Blocking)
+
+Beyond transparent tracking and Webhook alerts, `agy-family` can **automatically interrupt model requests** once a member exceeds their agreed family share, preventing one person from draining the shared weekly pool.
+
+- **How to enable**: Open **Admin Console → Quotas &amp; Rules → Over-Quota Action** and choose one of three tiers:
+  1. **Notify only (default)**: Highlights over-quota status on the board and sends optional Webhook alerts without blocking chat.
+  2. **Manual lock**: Admins can lock or unlock individual members anytime from the Members tab.
+  3. **Auto-lock (`auto-lock`)**: Automatically intercepts subsequent model requests locally before they run once a member exceeds their limit.
+- **Example interception notice shown to the member**:
+  > 🔒 agy-family blocked this request: Your family Gemini shared quota is over the agreed limit (172.5% of personal limit, 34.5% of shared pool / 20% share). Gemini models are paused per group policy and expected to reset in 6d3h. The Claude pool still has quota available — switch explicitly to a Claude model or a personal non-family Google account to continue (`/family` for details).
+- **Key safeguards**:
+  - **Per-pool enforcement**: In dual-pool mode, hitting your Gemini limit only pauses Gemini while allowing explicit Claude models (and vice versa).
+  - **Instant unlock &amp; automatic reset**: Automatically clears when the weekly pool resets; raising a member's quota or clicking Unlock in Admin Console takes effect on their very next request.
+  - **Works even when peers are offline**: Members with substantial confirmed usage over limit still auto-lock without being stalled by offline peers, and auto-release if peers later sync and dilute their share back under limit.
+  - **Safe exemptions &amp; bypass detection**: Family managers are exempt by default, personal non-family Google accounts pass through automatically, and `/family` always works. Removing or disabling local hooks to keep consuming triggers a high-severity `lock.bypassed` audit event and Webhook alert after a 3-minute grace period.
 
 ---
 
