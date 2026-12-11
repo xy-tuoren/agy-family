@@ -55,7 +55,7 @@ const I18N = {
     syncIntervalHint: 'Stop hook 与 sync --watch 共用（最低 15 秒）。用量和订阅额度同一次上传，未同步前默认 180 秒。',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
-    minClientVerLbl: '最低客户端版本门禁（留空不限制 · 防降级绕过检测）',
+    minClientVerLbl: '最低客户端版本门禁（可选择版本、输入筛选，或跟随最新）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
     notifyIntro: '配置飞书、钉钉、企业微信、Telegram、Discord 或自定义 HTTPS Webhook，在成员配额预警/超额、主号周额度偏低、成员离线或触发防篡改告警时自动推送群通知。',
     saveNotify: '保存通知设置',
@@ -104,7 +104,7 @@ const I18N = {
     syncIntervalHint: 'Shared by Stop hook and sync --watch (min 15s). Usage and quota upload together; 180s until synced.',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
-    minClientVerLbl: 'Minimum client version gate (blank = unrestricted · blocks downgraded clients)',
+    minClientVerLbl: 'Minimum client version gate (pick version, type to filter, or follow latest)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
     notifyIntro: 'Configure Feishu, DingTalk, WeCom, Telegram, Discord, or a custom HTTPS webhook to receive quota warnings, low master quota alerts, offline reminders, and integrity events.',
     saveNotify: 'Save notification settings',
@@ -150,6 +150,7 @@ let adminMembersCache = [];
 let adminPricingTable = [];
 let adminCustomPricing = {};
 let adminServerVersion = '';
+let adminClientVersionOptions = [];
 let boardServerVersion = '';
 let editingPriceId = '';
 function compareSemver(a, b) {
@@ -371,7 +372,26 @@ function applyI18n() {
       ? '页面最后拉取时间（成员端数据按「配额与规则」中的同步间隔上报）'
       : 'Last board refresh time (member devices upload on the configured sync interval)';
   }
+  const minVerEl = document.getElementById('setMinClientVer');
+  if (minVerEl) {
+    minVerEl.placeholder = lang === 'zh'
+      ? '选择版本 / 输入筛选 / latest（留空不限制）'
+      : 'Pick version / type to filter / latest (blank = off)';
+  }
+  const clearMinBtn = document.getElementById('clearMinClientVerBtn');
+  if (clearMinBtn) {
+    const lbl = lang === 'zh' ? '清空（不限制）' : 'Clear (unrestricted)';
+    clearMinBtn.title = lbl;
+    clearMinBtn.setAttribute('aria-label', lbl);
+  }
+  const toggleMinBtn = document.getElementById('toggleMinClientVerBtn');
+  if (toggleMinBtn) {
+    const lbl = lang === 'zh' ? '展开版本列表' : 'Toggle version list';
+    toggleMinBtn.title = lbl;
+    toggleMinBtn.setAttribute('aria-label', lbl);
+  }
   syncCustomSelects();
+  if (typeof syncMinClientVerUi === 'function') syncMinClientVerUi();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
   syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.57');
@@ -391,6 +411,7 @@ function syncDisplayedVersion(ver) {
   if (foot) foot.textContent = 'agy-family v' + clean + ' · MIT';
   const sideVer = document.getElementById('adminSidebarVersion');
   if (sideVer) sideVer.textContent = (lang === 'zh' ? '当前版本 v' : 'Version v') + clean;
+  if (typeof syncMinClientVerUi === 'function') syncMinClientVerUi();
 }
 
 function renderGuideBody() {

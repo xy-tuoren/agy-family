@@ -3,6 +3,7 @@
 import { estimateCacheSavedUsd, isKnownModelRate } from '../../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../../core/src/protobuf.mjs';
 import { normalizeUsageSource, USAGE_SOURCES } from '../../../core/src/usage-sources.mjs';
+import { resolveEffectiveMinClientVersion } from '../http-utils.mjs';
 import { MAX_FAMILY_MEMBERS } from '../schema.mjs';
 import { deviceCoverageSql } from '../usage-coverage.mjs';
 import { sendDedupedAlert } from '../webhooks.mjs';
@@ -658,7 +659,13 @@ export async function buildBoardPayload(
       pricingUpdatedAt: settings.pricingCache?.fetchedAt || null,
       maskPublicEmail,
       maskPublicIp,
-      minClientVersion: String(settings.minClientVersion || '').trim().replace(/^v/i, ''),
+      minClientVersion: resolveEffectiveMinClientVersion(settings.minClientVersion),
+      minClientVersionMode:
+        String(settings.minClientVersion || '').trim().toLowerCase() === 'latest'
+          ? 'latest'
+          : resolveEffectiveMinClientVersion(settings.minClientVersion)
+            ? 'pinned'
+            : 'off',
       overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
     },
     cycleInfo: {

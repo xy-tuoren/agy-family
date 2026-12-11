@@ -21,6 +21,7 @@ import {
   MAX_UNKNOWN_MODELS_PER_SYNC,
   normalizeClientPlatform,
   readJsonBody,
+  resolveEffectiveMinClientVersion,
   runBatchedWrites,
   SERVER_VERSION,
   UPSERT_BUCKET_SQL,
@@ -108,7 +109,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
         ok: true,
         checkedAt: now,
         serverVersion: SERVER_VERSION,
-        minClientVersion: String(settings.minClientVersion || '').trim().replace(/^v/i, ''),
+        minClientVersion: resolveEffectiveMinClientVersion(settings.minClientVersion),
         overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
         memberId: member.id,
         name: member.name,
@@ -193,7 +194,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
     const settings = await loadSettings(db, envDefaults);
 
     // Enforce optional admin-configured minimum client version gate (prevents staying on / downgrading to legacy clients)
-    const minClientVer = String(settings.minClientVersion || '').trim().replace(/^v/i, '');
+    const minClientVer = resolveEffectiveMinClientVersion(settings.minClientVersion);
     const incomingClientVer = String(body.client?.version || '').trim().slice(0, 24);
     if (
       minClientVer &&

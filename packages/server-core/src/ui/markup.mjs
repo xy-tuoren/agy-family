@@ -440,8 +440,19 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
                 </div>
               </div>
               <div class="field">
-                <label data-i18n="minClientVerLbl">最低客户端版本门禁（留空不限制 · 防降级绕过检测）</label>
-                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.57（低于该版本的同步将被拒收并提示升级）" />
+                <label data-i18n="minClientVerLbl">最低客户端版本门禁（可选择版本、输入筛选，或跟随最新）</label>
+                <div class="ver-combo" id="minClientVerCombo">
+                  <input id="setMinClientVer" class="mono ver-combo-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="minClientVerMenu" autocomplete="off" spellcheck="false" placeholder="选择版本 / 输入筛选 / latest（留空不限制）" />
+                  <div class="ver-combo-actions">
+                    <button type="button" class="ver-combo-btn ver-combo-clear" id="clearMinClientVerBtn" title="清空（不限制）" aria-label="清空" style="display:none">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="ver-combo-btn ver-combo-toggle" id="toggleMinClientVerBtn" title="展开版本列表" aria-label="展开版本列表" aria-expanded="false">
+                      <svg class="cselect-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10L11.8 6.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="ver-combo-hint" id="minClientVerHint"></div>
               </div>
             </div>
           </details>
@@ -502,6 +513,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
 </div>
 
 <div class="cselect-menu" id="agfSelectMenu" role="listbox" aria-hidden="true"></div>
+<div class="cselect-menu ver-combo-menu" id="minClientVerMenu" role="listbox" aria-hidden="true"></div>
 
 <div class="confirm-overlay" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
   <div class="confirm-card">

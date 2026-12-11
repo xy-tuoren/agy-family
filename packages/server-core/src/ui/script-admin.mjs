@@ -145,6 +145,8 @@ async function loadAdmin() {
   adminPricingTable = data.pricingTable || [];
   adminCustomPricing = (data.settings.customPricing && typeof data.settings.customPricing === 'object') ? { ...data.settings.customPricing } : {};
   adminServerVersion = data.serverVersion || '';
+  adminClientVersionOptions = Array.isArray(data.clientVersionOptions) ? data.clientVersionOptions : [];
+  if (typeof syncMinClientVerUi === 'function') syncMinClientVerUi();
   if (document.getElementById('pricingEditorBox')?.classList.contains('open')) {
     renderPricingEditor();
   }
@@ -535,6 +537,7 @@ document.getElementById('newMemberColor').addEventListener('input', (e) => {
 
 // Settings modal sidebar switching
 function activateAdminTab(tab) {
+  if (typeof closeMinClientVerMenu === 'function') closeMinClientVerMenu(false);
   currentAdminTab = tab;
   document.querySelectorAll('#adminTabs button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === tab));
   document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'pane-' + tab));

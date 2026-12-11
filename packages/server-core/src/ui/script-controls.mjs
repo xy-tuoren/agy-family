@@ -96,6 +96,7 @@ function openCustomSelect(sel, btn) {
     return;
   }
   if (typeof closeRangePopover === 'function') closeRangePopover();
+  if (typeof closeMinClientVerMenu === 'function') closeMinClientVerMenu(false);
   closeCustomSelect(false);
 
   const isCompact = sel.getAttribute('data-compact') === 'true';
@@ -213,8 +214,356 @@ document.getElementById('agfSelectMenu')?.addEventListener('click', (e) => {
   closeCustomSelect(true);
 });
 
-window.addEventListener('resize', () => closeCustomSelect(false));
-document.getElementById('adminContent')?.addEventListener('scroll', () => closeCustomSelect(false), { passive: true });
+window.addEventListener('resize', () => {
+  closeCustomSelect(false);
+  closeMinClientVerMenu(false);
+});
+document.getElementById('adminContent')?.addEventListener('scroll', () => {
+  closeCustomSelect(false);
+  closeMinClientVerMenu(false);
+}, { passive: true });
+
+// --- Searchable Minimum Client Version Combobox ---
+let minVerMenuOpen = false;
+let minVerMenuOptions = [];
+let minVerFocusIdx = -1;
+
+function getMinVerServerLatest() {
+  return String(adminServerVersion || boardServerVersion || '0.6.57').replace(/^v/i, '').trim();
+}
+
+function normalizeMinVerDraft(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { kind: 'off', value: '', effective: '' };
+  if (/^latest$/i.test(s)) return { kind: 'latest', value: 'latest', effective: getMinVerServerLatest() };
+  const stripped = s.replace(/^v/i, '');
+  if (/^\\d+\\.\\d+\\.\\d+$/.test(stripped) && stripped.length <= 24) {
+    return { kind: 'pinned', value: stripped, effective: stripped };
+  }
+  return { kind: 'invalid', value: s, effective: '' };
+}
+
+function getAvailableClientVersionOptions() {
+  const srv = getMinVerServerLatest();
+  const list = Array.isArray(adminClientVersionOptions) && adminClientVersionOptions.length
+    ? adminClientVersionOptions.slice()
+    : (srv ? [{ version: srv, deviceCount: 0, isServerLatest: true }] : []);
+  if (srv && !list.some((item) => item && item.version === srv)) {
+    list.unshift({ version: srv, deviceCount: 0, isServerLatest: true });
+  }
+  return list;
+}
+
+function countDevicesBelowVersion(targetVer) {
+  if (!targetVer) return 0;
+  return getAvailableClientVersionOptions().reduce((sum, item) => {
+    if (!item || !item.version || !item.deviceCount) return sum;
+    return compareSemver(item.version, targetVer) < 0 ? sum + Number(item.deviceCount || 0) : sum;
+  }, 0);
+}
+
+function syncMinClientVerUi() {
+  const input = document.getElementById('setMinClientVer');
+  const clearBtn = document.getElementById('clearMinClientVerBtn');
+  const hint = document.getElementById('minClientVerHint');
+  if (!input) return;
+  const raw = String(input.value || '').trim();
+  if (clearBtn) clearBtn.style.display = raw ? '' : 'none';
+  if (!hint) return;
+  const parsed = normalizeMinVerDraft(raw);
+  const srv = getMinVerServerLatest();
+  hint.classList.remove('is-latest', 'is-error');
+  if (parsed.kind === 'off') {
+    hint.textContent = lang === 'zh'
+      ? '当前状态：不限制版本（点击输入框或下拉箭头可选择历史/当前版本，或选 latest 自动跟随最新）'
+      : 'Status: unrestricted (click to choose a version, type to filter, or pick latest to auto-follow)';
+  } else if (parsed.kind === 'latest') {
+    hint.classList.add('is-latest');
+    const outdated = countDevicesBelowVersion(parsed.effective);
+    hint.textContent = lang === 'zh'
+      ? '自动跟随最新版本：当前生效门禁 v' + parsed.effective + (outdated > 0 ? '（' + outdated + ' 台已登记设备低于此版本，保存后将提示运行 agy-family update）' : '（后续服务端升级后将自动同步提高要求）')
+      : 'Auto-following latest release: effective minimum is v' + parsed.effective + (outdated > 0 ? ' (' + outdated + ' registered device(s) below this version will be prompted to run agy-family update)' : ' (updates automatically when the server upgrades)');
+  } else if (parsed.kind === 'pinned') {
+    const outdated = countDevicesBelowVersion(parsed.effective);
+    hint.textContent = lang === 'zh'
+      ? '固定最低版本门禁：v' + parsed.effective + (outdated > 0 ? '（当前 ' + outdated + ' 台已登记设备低于此版本，保存后将被拒收并提示升级）' : '（低于该版本的客户端同步将被拒收并提示升级）')
+      : 'Pinned minimum version: v' + parsed.effective + (outdated > 0 ? ' (' + outdated + ' registered device(s) below this version will be blocked until upgraded)' : ' (older clients will be rejected and prompted to upgrade)');
+  } else {
+    hint.classList.add('is-error');
+    hint.textContent = lang === 'zh'
+      ? '请输入完整版本号（如 ' + srv + '）、选择 latest，或留空关闭门禁'
+      : 'Enter a full semver (e.g. ' + srv + '), choose latest, or leave blank to disable';
+  }
+}
+
+function buildMinClientVerOptions(filterQuery) {
+  const q = String(filterQuery || '').trim().toLowerCase();
+  const qBare = q.replace(/^v/i, '');
+  const srv = getMinVerServerLatest();
+  const all = [];
+  all.push({
+    group: 'preset',
+    value: '',
+    title: lang === 'zh' ? '不限制（关闭门禁）' : 'Unrestricted (off)',
+    sub: lang === 'zh' ? '允许所有版本同步' : 'Allow all client versions',
+    badge: '',
+    badgeCls: '',
+    search: 'off unrestricted none clear 不限制 关闭 清空',
+  });
+  all.push({
+    group: 'preset',
+    value: 'latest',
+    title: lang === 'zh' ? '最新版本 (latest)' : 'Latest version (latest)',
+    sub: lang === 'zh' ? '服务端升级后自动跟随' : 'Auto-follows future server upgrades',
+    badge: (lang === 'zh' ? '当前 v' : 'Now v') + srv,
+    badgeCls: 'is-latest',
+    search: ('latest newest auto follow 最新 自动跟随 v' + srv + ' ' + srv).toLowerCase(),
+  });
+  const versions = getAvailableClientVersionOptions();
+  const seenVersions = new Set();
+  for (const item of versions) {
+    const ver = String(item?.version || '').replace(/^v/i, '').trim();
+    if (!ver || seenVersions.has(ver)) continue;
+    seenVersions.add(ver);
+    const devCnt = Number(item.deviceCount || 0);
+    const isLatest = Boolean(item.isServerLatest || ver === srv);
+    all.push({
+      group: 'version',
+      value: ver,
+      title: 'v' + ver,
+      sub: isLatest && !devCnt ? (lang === 'zh' ? '固定当前版本' : 'Pin current release') : '',
+      badge: isLatest ? (lang === 'zh' ? '当前最新' : 'Latest') : '',
+      badgeCls: isLatest ? 'is-latest' : '',
+      devBadge: devCnt > 0 ? (lang === 'zh' ? devCnt + ' 台设备' : devCnt + (devCnt === 1 ? ' device' : ' devices')) : '',
+      mono: true,
+      search: ('v' + ver + ' ' + ver + (isLatest ? ' latest 最新' : '') + (devCnt > 0 ? ' device 设备' : '')).toLowerCase(),
+    });
+  }
+  const filtered = !q
+    ? all
+    : all.filter((opt) => opt.search.includes(q) || (qBare && opt.search.includes(qBare)));
+  if (q && /^\\d+\\.\\d+\\.\\d+$/.test(qBare) && qBare.length <= 24 && !seenVersions.has(qBare)) {
+    filtered.push({
+      group: 'custom',
+      value: qBare,
+      title: (lang === 'zh' ? '使用自定义版本 v' : 'Use custom version v') + qBare,
+      sub: '',
+      badge: lang === 'zh' ? '自定义' : 'Custom',
+      badgeCls: '',
+      mono: true,
+      search: qBare,
+    });
+  }
+  return filtered;
+}
+
+function setMinVerFocusIndex(idx) {
+  const menu = document.getElementById('minClientVerMenu');
+  if (!menu) return;
+  const items = Array.from(menu.querySelectorAll('.cselect-opt'));
+  if (!items.length) {
+    minVerFocusIdx = -1;
+    return;
+  }
+  const clamped = ((idx % items.length) + items.length) % items.length;
+  minVerFocusIdx = clamped;
+  items.forEach((el, i) => el.classList.toggle('is-focused', i === clamped));
+  items[clamped]?.scrollIntoView({ block: 'nearest' });
+}
+
+function closeMinClientVerMenu(returnFocus) {
+  const menu = document.getElementById('minClientVerMenu');
+  const combo = document.getElementById('minClientVerCombo');
+  const input = document.getElementById('setMinClientVer');
+  const toggleBtn = document.getElementById('toggleMinClientVerBtn');
+  minVerMenuOpen = false;
+  minVerMenuOptions = [];
+  minVerFocusIdx = -1;
+  if (menu) {
+    menu.classList.remove('open');
+    menu.setAttribute('aria-hidden', 'true');
+    menu.innerHTML = '';
+  }
+  if (combo) combo.classList.remove('open');
+  if (input) {
+    input.setAttribute('aria-expanded', 'false');
+    if (returnFocus) input.focus();
+  }
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+}
+
+function positionMinClientVerMenu() {
+  const menu = document.getElementById('minClientVerMenu');
+  const combo = document.getElementById('minClientVerCombo');
+  if (!menu || !combo || !minVerMenuOpen) return;
+  const rect = combo.getBoundingClientRect();
+  const minW = Math.max(Math.round(rect.width), 240);
+  menu.style.minWidth = minW + 'px';
+  menu.style.maxWidth = Math.max(minW, Math.min(460, window.innerWidth - 16)) + 'px';
+  const spaceBelow = window.innerHeight - rect.bottom - 10;
+  const spaceAbove = rect.top - 10;
+  const maxH = Math.min(296, Math.max(140, Math.max(spaceBelow, spaceAbove) - 4));
+  menu.style.maxHeight = maxH + 'px';
+  const mRect = menu.getBoundingClientRect();
+  let top = rect.bottom + 5;
+  if (spaceBelow < mRect.height && spaceAbove > spaceBelow) {
+    top = Math.max(8, rect.top - mRect.height - 5);
+  }
+  let left = rect.left;
+  if (left + mRect.width > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - mRect.width - 8);
+  }
+  menu.style.top = Math.round(top) + 'px';
+  menu.style.left = Math.round(left) + 'px';
+}
+
+function selectMinClientVerOption(opt) {
+  const input = document.getElementById('setMinClientVer');
+  if (!input || !opt) return;
+  input.value = opt.value;
+  syncMinClientVerUi();
+  closeMinClientVerMenu(false);
+}
+
+function openMinClientVerMenu(filterQuery) {
+  const menu = document.getElementById('minClientVerMenu');
+  const combo = document.getElementById('minClientVerCombo');
+  const input = document.getElementById('setMinClientVer');
+  const toggleBtn = document.getElementById('toggleMinClientVerBtn');
+  if (!menu || !combo || !input) return;
+  if (typeof closeRangePopover === 'function') closeRangePopover();
+  closeCustomSelect(false);
+
+  const curParsed = normalizeMinVerDraft(input.value);
+  const currentVal = curParsed.kind === 'invalid' ? String(input.value || '').trim() : curParsed.value;
+  const opts = buildMinClientVerOptions(filterQuery);
+  minVerMenuOptions = opts;
+  const checkSvg = '<svg class="cselect-check" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  if (!opts.length) {
+    menu.innerHTML =
+      '<div class="ver-opt-empty">' +
+      esc(lang === 'zh'
+        ? '无匹配版本 — 可直接输入如 ' + getMinVerServerLatest() + ' 或 latest'
+        : 'No matching version — type e.g. ' + getMinVerServerLatest() + ' or latest') +
+      '</div>';
+    minVerFocusIdx = -1;
+  } else {
+    let html = '';
+    let lastGroup = '';
+    let selectedIdx = -1;
+    opts.forEach((opt, idx) => {
+      if (opt.group !== lastGroup) {
+        lastGroup = opt.group;
+        const gLabel = opt.group === 'preset'
+          ? (lang === 'zh' ? '快捷策略' : 'Presets')
+          : opt.group === 'custom'
+            ? (lang === 'zh' ? '自定义版本' : 'Custom version')
+            : (lang === 'zh' ? '可选版本（按新到旧）' : 'Available versions (newest first)');
+        html += '<div class="ver-opt-group">' + esc(gLabel) + '</div>';
+      }
+      const isSelected = opt.value === currentVal;
+      if (isSelected && selectedIdx < 0) selectedIdx = idx;
+      html +=
+        '<button type="button" class="cselect-opt' + (isSelected ? ' is-selected' : '') + '" role="option" aria-selected="' + (isSelected ? 'true' : 'false') + '" data-idx="' + idx + '">' +
+          '<span class="ver-opt-main">' +
+            '<span class="ver-opt-title' + (opt.mono ? ' mono' : '') + '">' + esc(opt.title) + '</span>' +
+            (opt.badge ? '<span class="ver-opt-badge ' + esc(opt.badgeCls || '') + (opt.mono ? '' : ' mono') + '">' + esc(opt.badge) + '</span>' : '') +
+            (opt.devBadge ? '<span class="ver-opt-badge is-dev">' + esc(opt.devBadge) + '</span>' : '') +
+            (opt.sub ? '<span class="ver-opt-sub">' + esc(opt.sub) + '</span>' : '') +
+          '</span>' +
+          checkSvg +
+        '</button>';
+    });
+    menu.innerHTML = html;
+    minVerFocusIdx = selectedIdx >= 0 ? selectedIdx : 0;
+  }
+
+  minVerMenuOpen = true;
+  combo.classList.add('open');
+  input.setAttribute('aria-expanded', 'true');
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+  menu.setAttribute('aria-hidden', 'false');
+  menu.style.visibility = 'hidden';
+  menu.classList.add('open');
+  positionMinClientVerMenu();
+  menu.style.visibility = '';
+  if (minVerFocusIdx >= 0) setMinVerFocusIndex(minVerFocusIdx);
+}
+
+(function bindMinClientVerCombo() {
+  const combo = document.getElementById('minClientVerCombo');
+  const input = document.getElementById('setMinClientVer');
+  const clearBtn = document.getElementById('clearMinClientVerBtn');
+  const toggleBtn = document.getElementById('toggleMinClientVerBtn');
+  const menu = document.getElementById('minClientVerMenu');
+  if (!combo || !input || !menu) return;
+
+  combo.addEventListener('click', (e) => e.stopPropagation());
+  menu.addEventListener('mousedown', (e) => {
+    // Prevent input blur before click registers
+    e.preventDefault();
+  });
+  menu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const optBtn = e.target.closest('.cselect-opt');
+    if (!optBtn) return;
+    const idx = Number(optBtn.getAttribute('data-idx'));
+    const picked = minVerMenuOptions[idx];
+    if (picked) selectMinClientVerOption(picked);
+  });
+
+  input.addEventListener('focus', () => {
+    if (!minVerMenuOpen) openMinClientVerMenu('');
+  });
+  input.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!minVerMenuOpen) openMinClientVerMenu('');
+  });
+  input.addEventListener('input', () => {
+    syncMinClientVerUi();
+    openMinClientVerMenu(input.value);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!minVerMenuOpen) openMinClientVerMenu('');
+      else setMinVerFocusIndex(minVerFocusIdx + 1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!minVerMenuOpen) openMinClientVerMenu('');
+      else setMinVerFocusIndex(minVerFocusIdx - 1);
+    } else if (e.key === 'Enter' && minVerMenuOpen) {
+      if (minVerFocusIdx >= 0 && minVerMenuOptions[minVerFocusIdx]) {
+        e.preventDefault();
+        selectMinClientVerOption(minVerMenuOptions[minVerFocusIdx]);
+      }
+    } else if (e.key === 'Escape' && minVerMenuOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMinClientVerMenu(false);
+    } else if (e.key === 'Tab' && minVerMenuOpen) {
+      closeMinClientVerMenu(false);
+    }
+  });
+
+  clearBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    input.value = '';
+    syncMinClientVerUi();
+    openMinClientVerMenu('');
+    input.focus();
+  });
+  toggleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (minVerMenuOpen) {
+      closeMinClientVerMenu(false);
+    } else {
+      openMinClientVerMenu('');
+      input.focus();
+    }
+  });
+})();
 
 const ALLOWED_REFRESH_SECS = [0, 5, 10, 15, 30, 60, 300];
 let autoRefreshSec = (() => {
@@ -449,6 +798,7 @@ function renderRangeCalendar() {
 
 function openRangePopover() {
   closeCustomSelect(false);
+  closeMinClientVerMenu(false);
   const picker = document.getElementById('rangePicker');
   const trigger = document.getElementById('rangeTrigger');
   if (!picker || !trigger) return;
@@ -488,6 +838,7 @@ document.getElementById('rangePopover')?.addEventListener('click', (e) => {
 document.addEventListener('click', () => {
   closeRangePopover();
   closeCustomSelect(false);
+  closeMinClientVerMenu(false);
 });
 document.addEventListener('keydown', (e) => {
   if (confirmResolver) {
@@ -718,11 +1069,13 @@ document.getElementById('adminBtn').addEventListener('click', () => {
   }
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
+  closeMinClientVerMenu(false);
   document.getElementById('adminOverlay').classList.remove('open');
   syncModalScrollLock();
 });
 document.getElementById('adminOverlay').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) {
+    closeMinClientVerMenu(false);
     document.getElementById('adminOverlay').classList.remove('open');
     syncModalScrollLock();
   }
@@ -813,7 +1166,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
   const msg = document.getElementById('settingsMsg');
   await withBtnLoading(btn, async () => {
     try {
-      await adminReq('/api/admin/settings', {
+      const saveRes = await adminReq('/api/admin/settings', {
         method: 'PATCH',
         body: JSON.stringify({
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
@@ -832,6 +1185,12 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           minClientVersion: (document.getElementById('setMinClientVer')?.value || '').trim(),
         }),
       });
+      const minVerInput = document.getElementById('setMinClientVer');
+      if (minVerInput && saveRes?.settings) {
+        minVerInput.value = saveRes.settings.minClientVersion || '';
+      }
+      syncMinClientVerUi();
+      closeMinClientVerMenu(false);
       if (nextViewKey) {
         urlKey = nextViewKey;
         localStorage.setItem('agf_view_key', nextViewKey);

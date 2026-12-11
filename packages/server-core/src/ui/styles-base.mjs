@@ -357,6 +357,114 @@ export const STYLES_BASE = `  :root {
     opacity: 1;
   }
 
+  /* Searchable Version Selector Combobox */
+  .ver-combo {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .field .ver-combo-input {
+    padding-right: 60px;
+  }
+  .ver-combo-actions {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .ver-combo-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .ver-combo-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .ver-combo.open .ver-combo-toggle .cselect-chev {
+    transform: rotate(180deg);
+    color: var(--ink);
+  }
+  .ver-combo-hint {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .ver-combo-hint.is-latest {
+    color: var(--good);
+  }
+  .ver-combo-hint.is-error {
+    color: var(--danger);
+  }
+  .ver-combo-menu {
+    max-height: 296px;
+  }
+  .ver-combo-menu .ver-opt-group {
+    padding: 6px 9px 3px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    user-select: none;
+  }
+  .ver-combo-menu .ver-opt-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+    flex: 1;
+  }
+  .ver-combo-menu .ver-opt-title {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .ver-combo-menu .ver-opt-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .ver-combo-menu .ver-opt-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    font-weight: 500;
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    color: var(--muted);
+  }
+  .ver-combo-menu .ver-opt-badge.is-latest {
+    background: rgba(31, 138, 101, 0.12);
+    border-color: rgba(31, 138, 101, 0.28);
+    color: var(--good);
+  }
+  .ver-combo-menu .ver-opt-badge.is-dev {
+    background: var(--primary-soft);
+    border-color: transparent;
+    color: var(--primary);
+  }
+  .ver-combo-menu .ver-opt-empty {
+    padding: 10px 10px;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+
   /* Unified Custom Confirm Dialog */
   .confirm-overlay {
     display: none;

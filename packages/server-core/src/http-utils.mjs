@@ -4,7 +4,39 @@
 import { sha256Hex } from './crypto.mjs';
 
 export const SERVER_VERSION = '0.6.57';
+export const RECENT_CLIENT_VERSIONS = [
+  '0.6.57',
+  '0.6.56',
+  '0.6.55',
+  '0.6.54',
+  '0.6.53',
+  '0.6.52',
+  '0.6.51',
+  '0.6.50',
+  '0.6.49',
+  '0.6.48',
+  '0.6.45',
+  '0.6.40',
+];
 export const MAX_DEVICES_PER_MEMBER = 8;
+
+export function normalizeMinClientVersionSetting(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^latest$/i.test(trimmed)) return 'latest';
+  const stripped = trimmed.replace(/^v/i, '');
+  if (/^\d+\.\d+\.\d+$/.test(stripped) && stripped.length <= 24) return stripped;
+  return null;
+}
+
+export function resolveEffectiveMinClientVersion(raw, serverVersion = SERVER_VERSION) {
+  const normalized = normalizeMinClientVersionSetting(raw);
+  if (!normalized) return '';
+  if (normalized === 'latest') {
+    return String(serverVersion || SERVER_VERSION).trim().replace(/^v/i, '');
+  }
+  return normalized;
+}
 export const MAX_TOKENS_PER_BUCKET = 500_000_000;
 export const MAX_STEPS_PER_BUCKET = 50_000;
 export const MAX_UNKNOWN_MODELS_PER_SYNC = 12;

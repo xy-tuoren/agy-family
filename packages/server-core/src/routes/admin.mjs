@@ -3,21 +3,26 @@
 import { deviceVersionReports } from '../version-reports.mjs';
 import { encodeInviteUri } from '../../../core/src/invite.mjs';
 import { clampSyncIntervalSeconds } from '../../../core/src/sync-interval-policy.mjs';
+import { safeVersion } from '../../../core/src/version-recovery.mjs';
 import { randomId, randomToken, sha256Hex } from '../crypto.mjs';
 import {
   adminJsonRes,
   ALLOWED_SETTINGS_KEYS,
   buildSubscriptionQuotaParams,
   inferPublicOrigin,
+  normalizeMinClientVersionSetting,
   parseMemberEmailInput,
   parseQuotaPctInput,
   readJsonBody,
+  RECENT_CLIENT_VERSIONS,
+  resolveEffectiveMinClientVersion,
   runBatchedWrites,
   safeDecodeURIComponent,
   SERVER_VERSION,
   UPSERT_SUBSCRIPTION_QUOTA_SQL,
 } from '../http-utils.mjs';
 import {
+  compareSemverStr,
   maybeAlertLowMasterQuota,
   maybeAlertMemberQuotaThresholds,
   reportQuotaChange,
@@ -82,7 +87,31 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       devicesByMember.set(d.member_id, list);
     }
 
-    const reports = await deviceVersionReports(db, settings.minClientVersion);
+    const effectiveMinClientVersion = resolveEffectiveMinClientVersion(settings.minClientVersion);
+    const reports = await deviceVersionReports(db, effectiveMinClientVersion);
+    const versionDeviceCounts = new Map();
+    const versionSet = new Set([SERVER_VERSION, ...RECENT_CLIENT_VERSIONS]);
+    for (const d of deviceRows || []) {
+      const ver = safeVersion(d.client_version);
+      if (ver) {
+        versionSet.add(ver);
+        versionDeviceCounts.set(ver, (versionDeviceCounts.get(ver) || 0) + 1);
+      }
+    }
+    for (const m of membersRows || []) {
+      const ver = safeVersion(m.last_client_version);
+      if (ver) versionSet.add(ver);
+    }
+    const configuredPinnedVer = safeVersion(settings.minClientVersion);
+    if (configuredPinnedVer) versionSet.add(configuredPinnedVer);
+    const clientVersionOptions = Array.from(versionSet)
+      .filter((ver) => safeVersion(ver))
+      .sort((a, b) => compareSemverStr(b, a))
+      .map((version) => ({
+        version,
+        deviceCount: versionDeviceCounts.get(version) || 0,
+        isServerLatest: version === SERVER_VERSION,
+      }));
     const members = await Promise.all((membersRows || []).map(async (m) => {
       const q = resolvedQuotas.get(m.id);
       const bm = boardMemberById.get(m.id) || null;
@@ -94,6 +123,8 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
         quotaMode: overviewBoard.summary.quotaMode,
         quotaStatus: bm ? bm.quotaStatus : 'ok',
         quotaProvisional: Boolean(bm?.quotaProvisional),
+        quotaPct: q ? q.quotaPct : null,
+        subscriptionUsage: bm?.subscriptionUsage || null,
         capStatus: mCaps.capStatus,
         capReason: mCaps.capReason,
         resetAt: mResetAt,
@@ -135,6 +166,8 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     });
     return adminJsonRes({
       settings,
+      effectiveMinClientVersion,
+      clientVersionOptions,
       serverVersion: SERVER_VERSION,
       pricingTable: buildEffectivePricingTable(settings),
       masterSubscriptionQuota,
@@ -474,14 +507,14 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       body.syncIntervalSeconds = clampSyncIntervalSeconds(body.syncIntervalSeconds);
     }
     if (body && body.minClientVersion !== undefined) {
-      const rawMin = String(body.minClientVersion || '').trim().replace(/^v/i, '');
-      if (!rawMin) {
-        body.minClientVersion = '';
-      } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
-        body.minClientVersion = rawMin;
-      } else {
-        return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.57 or empty).' }, 400);
+      const normalizedMin = normalizeMinClientVersionSetting(body.minClientVersion);
+      if (normalizedMin === null) {
+        return adminJsonRes(
+          { error: `Invalid minClientVersion format (expected e.g. ${SERVER_VERSION}, latest, or empty).` },
+          400,
+        );
       }
+      body.minClientVersion = normalizedMin;
     }
     if (body && body.overQuotaAction !== undefined) {
       const rawAct = String(body.overQuotaAction || '').trim().toLowerCase();
@@ -501,7 +534,11 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     }
     await runBatchedWrites(db, stmts);
     const updated = await loadSettings(db, envDefaults);
-    return adminJsonRes({ ok: true, settings: updated });
+    return adminJsonRes({
+      ok: true,
+      settings: updated,
+      effectiveMinClientVersion: resolveEffectiveMinClientVersion(updated.minClientVersion),
+    });
   }
 
   if (request.method === 'POST' && path === '/api/admin/master-quota') {

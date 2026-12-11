@@ -1,4 +1,5 @@
 import { safeVersion } from '../../core/src/version-recovery.mjs';
+import { resolveEffectiveMinClientVersion } from './http-utils.mjs';
 import { compareSemverStr } from './quota-alerts.mjs';
 
 export async function deviceVersionReports(db, minimum, memberId) {
@@ -15,7 +16,7 @@ export async function deviceVersionReports(db, minimum, memberId) {
     if (!groups.has(row.member_id)) groups.set(row.member_id, []);
     groups.get(row.member_id).push(row);
   }
-  const minVersion = safeVersion(minimum);
+  const minVersion = safeVersion(resolveEffectiveMinClientVersion(minimum));
   for (const [id, devices] of groups) {
     // Count suffixes once per member, including full IDs that could collide
     // with the suffix of another device. Never output a complete identifier.

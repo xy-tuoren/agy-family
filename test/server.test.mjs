@@ -4813,3 +4813,142 @@ test('0% quota share supports web-only family members without consuming remainde
   assert.match(html, /仅网页端/);
   assert.match(html, /未接入同步端/);
 });
+
+test('minimum client version gate: latest auto-follow mode, version selector options, and searchable combobox UI', async () => {
+  const { normalizeMinClientVersionSetting, resolveEffectiveMinClientVersion, SERVER_VERSION } = await import(
+    '../packages/server-core/src/http-utils.mjs'
+  );
+  assert.equal(normalizeMinClientVersionSetting(''), '');
+  assert.equal(normalizeMinClientVersionSetting('  LATEST  '), 'latest');
+  assert.equal(normalizeMinClientVersionSetting('v0.6.55'), '0.6.55');
+  assert.equal(normalizeMinClientVersionSetting('not-a-semver'), null);
+  assert.equal(resolveEffectiveMinClientVersion('latest', '0.9.1'), '0.9.1');
+  assert.equal(resolveEffectiveMinClientVersion('v0.6.48', '0.9.1'), '0.6.48');
+  assert.equal(resolveEffectiveMinClientVersion('', '0.9.1'), '');
+
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'ver_gate_admin_key',
+    publicBaseUrl: 'https://pool.example.com',
+    nowFn: () => now,
+  });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://pool.example.com${path}`, {
+        method,
+        headers: {
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'ver_gate_admin_key' };
+
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager' } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob' } })).json();
+
+  // Seed two live devices on distinct versions before enabling latest gate
+  const seedOld = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: { deviceId: 'bob_laptop', client: { kind: 'cli', version: '0.6.52' }, buckets: [] },
+  });
+  assert.equal(seedOld.status, 200);
+  const seedCur = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: { deviceId: 'alice_mac', client: { kind: 'cli', version: SERVER_VERSION }, buckets: [] },
+  });
+  assert.equal(seedCur.status, 200);
+
+  // Set minClientVersion = " LATEST " -> normalized to "latest" and effectiveMinClientVersion resolves to SERVER_VERSION
+  const patchLatest = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { minClientVersion: ' LATEST ' },
+  });
+  assert.equal(patchLatest.status, 200);
+  const patchLatestJson = await patchLatest.json();
+  assert.equal(patchLatestJson.settings.minClientVersion, 'latest');
+  assert.equal(patchLatestJson.effectiveMinClientVersion, SERVER_VERSION);
+
+  // Outdated client is blocked with 426 and receives concrete resolved SERVER_VERSION (not literal "latest")
+  now += 60_000;
+  const blockedRes = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: { deviceId: 'bob_laptop', client: { kind: 'cli', version: '0.6.52' }, buckets: [] },
+  });
+  assert.equal(blockedRes.status, 426);
+  const blockedJson = await blockedRes.json();
+  assert.equal(blockedJson.code, 'CLIENT_VERSION_TOO_OLD');
+  assert.equal(blockedJson.minClientVersion, SERVER_VERSION);
+
+  // Latest client succeeds cleanly and receives concrete resolved minClientVersion
+  const okLatestSync = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: { deviceId: 'alice_mac', client: { kind: 'cli', version: SERVER_VERSION }, buckets: [] },
+  });
+  assert.equal(okLatestSync.status, 200);
+  const okLatestJson = await okLatestSync.json();
+  assert.equal(okLatestJson.minClientVersion, SERVER_VERSION);
+
+  // Member status probe also receives resolved concrete semver
+  const statusRes = await req('/api/member/status', {
+    headers: { Authorization: `Bearer ${bob.token}` },
+  });
+  assert.equal(statusRes.status, 200);
+  assert.equal((await statusRes.json()).minClientVersion, SERVER_VERSION);
+
+  // Admin overview exposes effectiveMinClientVersion, sorted clientVersionOptions with live device counts, and resolved versionReports
+  const ovRes = await req('/api/admin/overview', { headers: adminHeaders });
+  assert.equal(ovRes.status, 200);
+  const ov = await ovRes.json();
+  assert.equal(ov.settings.minClientVersion, 'latest');
+  assert.equal(ov.effectiveMinClientVersion, SERVER_VERSION);
+  assert.ok(Array.isArray(ov.clientVersionOptions) && ov.clientVersionOptions.length >= 2);
+  assert.equal(ov.clientVersionOptions[0].version, SERVER_VERSION);
+  assert.equal(ov.clientVersionOptions[0].isServerLatest, true);
+  assert.equal(ov.clientVersionOptions[0].deviceCount, 1);
+  const opt052 = ov.clientVersionOptions.find((o) => o.version === '0.6.52');
+  assert.ok(opt052, 'Live device version 0.6.52 should appear in clientVersionOptions');
+  assert.equal(opt052.deviceCount, 1);
+
+  const bobOverview = ov.members.find((m) => m.id === bob.member.id);
+  assert.ok(bobOverview.versionReports.some((r) => r.status === 'blocked' && r.minVersion === SERVER_VERSION));
+
+  // Authenticated board payload resolves rules.minClientVersion and counts outdated devices
+  const boardRes = await req('/api/board?period=today', { headers: adminHeaders });
+  assert.equal(boardRes.status, 200);
+  const board = await boardRes.json();
+  assert.equal(board.rules.minClientVersion, SERVER_VERSION);
+  assert.equal(board.rules.minClientVersionMode, 'latest');
+  const bobBoardRow = board.members.find((m) => m.id === bob.member.id);
+  assert.equal(bobBoardRow.updateDeviceCount, 1);
+
+  // Direct deviceVersionReports call also resolves 'latest' safely
+  const directReports = await deviceVersionReports(db, 'latest', bob.member.id);
+  assert.equal(directReports.get(bob.member.id)[0].minVersion, SERVER_VERSION);
+  assert.equal(directReports.get(bob.member.id)[0].status, 'blocked');
+
+  // Dashboard HTML includes searchable version combobox markup + valid inline JavaScript
+  const html = renderDashboardHtml({ boardTitle: 'Version Selector Test' });
+  assert.ok(html.includes('id="minClientVerCombo"'));
+  assert.ok(html.includes('id="minClientVerMenu"'));
+  assert.ok(html.includes('id="toggleMinClientVerBtn"'));
+  assert.ok(html.includes('id="clearMinClientVerBtn"'));
+  assert.ok(html.includes('id="minClientVerHint"'));
+  assert.ok(html.includes('openMinClientVerMenu'));
+  assert.ok(html.includes('buildMinClientVerOptions'));
+  const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(scriptMatches.length >= 1);
+  for (const m of scriptMatches) {
+    new vm.Script(m[1]);
+  }
+
+  db.close();
+});

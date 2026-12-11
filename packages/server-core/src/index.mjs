@@ -8,6 +8,7 @@ import {
   htmlRes,
   isHttpsRequest,
   jsonRes,
+  resolveEffectiveMinClientVersion,
   safeDecodeURIComponent,
   SERVER_VERSION,
 } from './http-utils.mjs';
@@ -122,8 +123,9 @@ export function createApp({
           : 'all';
         const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
         const payload = { ...board, serverVersion: SERVER_VERSION, viewer: access.viewer };
-        if (settings.minClientVersion && access.viewer.authenticated && (access.viewer.isAdmin || access.viewer.memberId)) {
-          const reports = await deviceVersionReports(db, settings.minClientVersion, access.viewer.isAdmin ? null : access.viewer.memberId);
+        const effectiveMinClientVersion = resolveEffectiveMinClientVersion(settings.minClientVersion);
+        if (effectiveMinClientVersion && access.viewer.authenticated && (access.viewer.isAdmin || access.viewer.memberId)) {
+          const reports = await deviceVersionReports(db, effectiveMinClientVersion, access.viewer.isAdmin ? null : access.viewer.memberId);
           payload.members = board.members.map(m => reports.has(m.id) ? {
             ...m, updateDeviceCount: reports.get(m.id).filter(d => ['blocked', 'update'].includes(d.status)).length,
           } : m);
@@ -180,7 +182,7 @@ export function createApp({
         const detail = await buildMemberDetailPayload(db, memberId, { period, from, to, envDefaults, now });
         if (!detail) return jsonRes({ error: 'Member not found.' }, 404, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
         if (access.viewer.authenticated && (access.viewer.isAdmin || access.viewer.memberId === memberId)) {
-          detail.versionReports = (await deviceVersionReports(db, settings.minClientVersion, memberId)).get(memberId) || [];
+          detail.versionReports = (await deviceVersionReports(db, resolveEffectiveMinClientVersion(settings.minClientVersion), memberId)).get(memberId) || [];
         } else {
           detail.recentIntegrityEvents = detail.recentIntegrityEvents.filter(e => e.kind !== 'version.blocked');
         }
