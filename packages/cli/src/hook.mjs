@@ -29,6 +29,7 @@ import {
   requestWebLoginTicket,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
+import { openUrlInSystemBrowser } from './browser.mjs';
 import { readHostsRegistry, resolveHostEntry, savedBoardCredentials } from './host.mjs';
 import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { cancelPendingSync, wakePendingSync, withClientSyncLock } from './pending-sync.mjs';
@@ -778,6 +779,7 @@ export async function handlePreInvocation(
     fetchFn = globalThis.fetch,
     now = Date.now(),
     syncRunner = null,
+    openBrowser = openUrlInSystemBrowser,
   } = {},
 ) {
   if (!payload || typeof payload !== 'object') return {};
@@ -1074,7 +1076,20 @@ export async function handlePreInvocation(
         ttlSec: 120,
         fetchFn,
       });
+      let opened = false;
+      if (!cmd.linkOnly && typeof openBrowser === 'function') {
+        try {
+          opened = Boolean(openBrowser(ticketRes.enterUrl));
+        } catch {
+          opened = false;
+        }
+      }
       const roleNote = ticketRes.scope === 'admin' ? '管理员免密会话' : '成员免密会话';
+      if (opened) {
+        return buildZeroTokenResponse(
+          `✅ 已在默认浏览器打开家庭组看板（${roleNote} · 0 tokens）：${openUrl}\n\n若浏览器未自动弹出，可复制下方一次性登录链接（${ticketRes.expiresInSec}s 单次有效，已被浏览器打开则自动失效）：\n${ticketRes.enterUrl}`,
+        );
+      }
       return buildZeroTokenResponse(
         `一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）：\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 agy-family open${cmd.group ? ` ${sanitizePlainInline(cmd.group, 40)}` : ''} 自动拉起浏览器。`,
       );

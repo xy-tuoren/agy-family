@@ -10,6 +10,7 @@ import {
   agySkillPath,
   buildHookCommand,
   classifyHookModelPool,
+  clientConfigDir,
   doesLockApplyToModel,
   FAMILY_HOOK_NAME,
   handlePreInvocation,
@@ -792,4 +793,101 @@ test('per-pool model-aware auto-lock: Claude over-quota blocks Claude/auto, allo
     { home, fetchFn: appFetch, now: clock + 62_000 },
   );
   assert.deepEqual(provClaudePass, {}, 'Claude must remain usable when only Gemini is provisionally auto-locked');
+});
+
+test('openUrlInSystemBrowser fixes Windows PowerShell URL launch and /family open launches browser automatically unless --link is set', async (t) => {
+  const { openUrlInSystemBrowser, validateBrowserUrl } = await import('../packages/cli/src/browser.mjs');
+  const { createApp } = await import('../packages/server-core/src/index.mjs');
+  const { createSqliteAdapter } = await import('../packages/server-node/src/db-sqlite.mjs');
+
+  // 1. URL safety validation
+  assert.throws(() => validateBrowserUrl('javascript:alert(1)'), /non-HTTP/);
+  assert.throws(() => validateBrowserUrl('https://example.com/a b'), /unsafe/);
+  assert.equal(
+    validateBrowserUrl('https://agy-family.example.com/auth/enter?t=agt_123'),
+    'https://agy-family.example.com/auth/enter?t=agt_123',
+  );
+
+  // 2. Windows PowerShell launch uses $env:AGY_FAMILY_OPEN_URL (not broken `-Command "param($u) ..." <url>`)
+  const calls = [];
+  const fakeSpawn = (cmd, argv, opts) => {
+    calls.push({ cmd, argv, opts });
+    return { on() {}, unref() {} };
+  };
+  const winUrl = 'https://agy-family.example.com/auth/enter?t=agt_win_ok';
+  assert.equal(
+    openUrlInSystemBrowser(winUrl, {
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows' },
+      spawnFn: fakeSpawn,
+      resolvePowerShell: () => 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    }),
+    true,
+  );
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].cmd, /powershell\.exe$/i);
+  assert.ok(calls[0].argv.includes('Start-Process -FilePath $env:AGY_FAMILY_OPEN_URL'));
+  assert.ok(!calls[0].argv.includes(winUrl), 'URL must be passed via env var, not trailing -Command arg');
+  assert.equal(calls[0].opts.env.AGY_FAMILY_OPEN_URL, winUrl);
+  assert.equal(calls[0].opts.windowsHide, true);
+
+  // 3. Windows fallback to rundll32 when PowerShell is unavailable
+  calls.length = 0;
+  assert.equal(
+    openUrlInSystemBrowser(winUrl, {
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows' },
+      spawnFn: fakeSpawn,
+      resolvePowerShell: () => null,
+    }),
+    true,
+  );
+  assert.match(calls[0].cmd, /rundll32\.exe$/i);
+  assert.deepEqual(calls[0].argv, ['url.dll,FileProtocolHandler', winUrl]);
+
+  // 4. macOS & headless Linux handling
+  calls.length = 0;
+  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'darwin', env: {}, spawnFn: fakeSpawn }), true);
+  assert.equal(calls[0].cmd, '/usr/bin/open');
+  assert.deepEqual(calls[0].argv, [winUrl]);
+  assert.equal(openUrlInSystemBrowser(winUrl, { platform: 'linux', env: {}, spawnFn: fakeSpawn }), false);
+
+  // 5. /family open triggers openBrowser automatically; /family open --link prints link without opening browser
+  const home = mkdtempSync(join(tmpdir(), 'agf-open-hook-'));
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const app = createApp({ db, adminKey: 'open-key', publicBaseUrl: 'https://open.example.com' });
+  const appFetch = (url, init) => app(new Request(url, init));
+  const created = await (await app(new Request('https://open.example.com/api/admin/members', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': 'open-key', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'lkj', role: 'member' }),
+  }))).json();
+  mkdirSync(clientConfigDir(home), { recursive: true });
+  writeFileSync(
+    join(clientConfigDir(home), 'client.json'),
+    JSON.stringify({ url: 'https://open.example.com', token: created.token, memberId: created.member.id, memberName: 'lkj' }),
+  );
+
+  const openedUrls = [];
+  const openRes = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: '/family open' },
+    { home, fetchFn: appFetch, openBrowser: (u) => { openedUrls.push(u); return true; } },
+  );
+  assert.equal(openRes.terminationBehavior, 'terminate');
+  assert.equal(openedUrls.length, 1);
+  assert.match(openedUrls[0], /^https:\/\/open\.example\.com\/auth\/enter\?t=agt_/);
+  assert.match(openRes.injectSteps[0].errorMessage.userMessage, /已在默认浏览器打开家庭组看板/);
+
+  openedUrls.length = 0;
+  const linkOnlyRes = await handlePreInvocation(
+    { invocationNum: 0, lastUserInput: '/family open --link' },
+    { home, fetchFn: appFetch, openBrowser: (u) => { openedUrls.push(u); return true; } },
+  );
+  assert.equal(linkOnlyRes.terminationBehavior, 'terminate');
+  assert.equal(openedUrls.length, 0, '--link must not launch system browser');
+  assert.match(linkOnlyRes.injectSteps[0].errorMessage.userMessage, /一次性免密登录链接/);
 });

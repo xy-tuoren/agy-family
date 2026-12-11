@@ -31,7 +31,6 @@ import {
   noteAutoSyncCompleted,
   readLocalActiveEmailHint,
   rememberServerSyncInterval,
-  resolvePowerShellBinary,
   resolveSyncIntervalSeconds,
   readLocalPricingSources,
   readMasterConfig,
@@ -43,6 +42,7 @@ import {
   writeActiveAccountCache,
   writeMasterConfig,
 } from '../../core/src/index.mjs';
+import { openUrlInSystemBrowser } from '../src/browser.mjs';
 import { cancelPendingSync, drainPendingSync, wakePendingSync, withClientSyncLock } from '../src/pending-sync.mjs';
 import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { assertCurrentClient, clientConfigDir as configBaseDir, joinFamilyBoard, maybeRefreshSyncBinding, expiredUsageNotice, recoveryLimitNotice, pushClientSync, readJsonSafe, writeJsonAtomic } from '../src/client-state.mjs';
@@ -198,55 +198,6 @@ function redactHostForJson(host, reveal = false) {
     hasAdminKey: Boolean(adminKey),
     ...(adminKey ? { adminKey: '<redacted>' } : {}),
   };
-}
-
-function validateBrowserUrl(rawUrl) {
-  const s = String(rawUrl || '').trim();
-  if (!s || /[\x00-\x1f\x7f\s"`'<>|^&]/.test(s)) {
-    throw new Error('Refusing to open unsafe or malformed URL in system browser.');
-  }
-  let parsed;
-  try {
-    parsed = new URL(s);
-  } catch {
-    throw new Error('Refusing to open invalid URL in system browser.');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Refusing to open non-HTTP(S) URL scheme in browser: ${parsed.protocol}`);
-  }
-  return parsed.toString();
-}
-
-function openUrlInSystemBrowser(targetUrl, platform = process.platform) {
-  const safeUrl = validateBrowserUrl(targetUrl);
-  if (platform === 'darwin') {
-    const child = spawn('/usr/bin/open', [safeUrl], { detached: true, stdio: 'ignore' });
-    child.unref();
-    return true;
-  }
-  if (platform === 'win32') {
-    const ps = resolvePowerShellBinary({ platform });
-    if (ps) {
-      const child = spawn(
-        ps,
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', 'param($u) Start-Process -FilePath $u', safeUrl],
-        { detached: true, stdio: 'ignore', windowsHide: true },
-      );
-      child.unref();
-      return true;
-    }
-    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-    const child = spawn(join(sysRoot, 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', safeUrl], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-    return true;
-  }
-  const child = spawn('xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
-  child.unref();
-  return true;
 }
 
 function resolveNpmCliScript() {
@@ -1300,9 +1251,15 @@ async function main() {
       return;
     }
 
-    openUrlInSystemBrowser(res.enterUrl);
-    console.log(`✓ Opened family board in browser (${roleLabel}, one-time ticket valid ${res.expiresInSec}s)`);
-    console.log(`  Board URL : ${targetUrl}`);
+    const opened = openUrlInSystemBrowser(res.enterUrl);
+    if (opened) {
+      console.log(`✓ Opened family board in browser (${roleLabel}, one-time ticket valid ${res.expiresInSec}s)`);
+      console.log(`  Board URL : ${targetUrl}`);
+      console.log('  Tip       : If the browser did not open, run "agy-family open --link".');
+    } else {
+      console.log(`One-time login link (${roleLabel}, valid ${res.expiresInSec}s, single use):`);
+      console.log(res.enterUrl);
+    }
     const lastResOpen = readJsonSafe(lastResultPath());
     const openVerNotice = formatCliVersionNotice({
       localVersion: CLI_VERSION,
@@ -1677,8 +1634,7 @@ async function main() {
     if (openAfter) {
       try {
         const ticket = await requestWebLoginTicket({ url: res.url, adminKey: res.adminKey, ttlSec: 60 });
-        if (ticket?.enterUrl) {
-          openUrlInSystemBrowser(ticket.enterUrl);
+        if (ticket?.enterUrl && openUrlInSystemBrowser(ticket.enterUrl)) {
           console.log(`\n✓ Opened family board in your browser (auto-unlocked as Family Manager).`);
         }
       } catch {
