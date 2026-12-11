@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.60] - 2026-12-10
+
+### Changed
+- **Refined device version-update / recovery cards** (`packages/server-core/src/ui/version-recovery.mjs`, `packages/server-core/src/ui/styles-modals.mjs`):
+  - Replaced the flat inline text block in member detail drawers and admin member cards with structured status-tinted cards (`需要更新` amber / `同步受阻` crimson / `已恢复同步` emerald), compact device ID badge + timestamp header, monospace version comparison (`当前 vX.Y.Z → 要求 vA.B.C`), inline `agy-family update` command chip, and a balanced two-column action button row with icons.
+
+### Fixed
+- **Eliminated Node.js 22 `ExperimentalWarning: SQLite is an experimental feature` noise across CLI & self-host commands** (`packages/core/src/quiet-sqlite-warning.mjs`, `packages/cli/bin/agy-family.mjs`, `packages/cli/src/pending-sync.mjs`, `packages/cli/src/prompt.mjs`, `packages/core/src/scanner.mjs`, `packages/core/src/account.mjs`, `packages/server-node/src/db-sqlite.mjs`):
+  - Removed hoisted static `import { DatabaseSync } from 'node:sqlite'` statements that ran before `agy-family.mjs`'s warning filter in ESM evaluation order, replacing them with lazy `loadSqliteSync()` / `loadSqliteAsync()` guarded by an idempotent `suppressSqliteExperimentalWarning()` wrapper (handling string, options-object, and Error warning forms while keeping all unrelated warnings intact).
+
 ## [0.6.59] - 2026-12-10
 
 ### Changed
