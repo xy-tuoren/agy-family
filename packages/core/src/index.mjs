@@ -13,5 +13,6 @@ export * from './sync-interval.mjs';
 export * from './usage-sources.mjs';
 export * from './version.mjs';
 export * from './wal.mjs';
+export * from './windows-wrapper.mjs';
 export * from './official-quota.mjs';
 export { listQuotaProfiles, removeQuotaProfile, removeAllQuotaProfiles, withQuotaProfileLock } from './quota-profiles.mjs';

@@ -8,7 +8,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   defaultDesktopAppStoragePaths,
   defaultIdeStateDbPaths,
@@ -30,6 +29,14 @@ import { normalizeQuotaSource, QUOTA_WINDOWS } from './quota-windows.mjs';
 export { renameFileAtomic, withSqliteFileLock };
 import { isCurrentQuotaProfile, quotaProfileEnv } from './quota-profiles.mjs';
 import { readAntigravitySystemCredentialSecret, resolvePowerShellBinary } from './system-credential.mjs';
+import {
+  buildWindowsNodeArgsTail,
+  buildWindowsNodeModuleArgsTail,
+  formatWindowsWrapperCommand,
+  removeWindowsWrapper,
+  windowsWrapperPath,
+  writeWindowsNodeWrapper,
+} from './windows-wrapper.mjs';
 
 export { resolvePowerShellBinary };
 
@@ -1105,13 +1112,14 @@ export function buildWindowsNodeInvocation(executable, argsTail) {
   return /\s/.test(exe) ? `call "${exe}" ${argsTail}` : `${exe} ${argsTail}`;
 }
 
-export function buildStatusLineTapCommand(executable, cliPath, platform = process.platform) {
+export function buildStatusLineTapCommand(executable, cliPath, platform = process.platform, opts = {}) {
   if (platform === 'win32') {
-    const encoded = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
-    return buildWindowsNodeInvocation(
-      executable,
-      `-e "process.argv=['node','agy-family','hook-run','statusline'];import(Buffer.from('${encoded}','base64').toString())"`,
-    );
+    const argsTail = buildWindowsNodeArgsTail(cliPath, 'statusline');
+    if (opts?.wrapperPath) {
+      buildWindowsNodeInvocation(executable, argsTail);
+      return formatWindowsWrapperCommand(opts.wrapperPath, opts);
+    }
+    return buildWindowsNodeInvocation(executable, argsTail);
   }
   return `${shQuote(executable)} ${shQuote(cliPath)} hook-run statusline`;
 }
@@ -1130,6 +1138,7 @@ export function installStatusLineTap({
   cliPath,
   home = homedir(),
   platform = process.platform,
+  resolveShortPath,
 } = {}) {
   const settingsFile = agyCliSettingsPath(home);
   const chainFile = statusLineChainPath(home);
@@ -1161,7 +1170,19 @@ export function installStatusLineTap({
     }
   }
 
-  const tapCommand = buildStatusLineTapCommand(executable, cliPath, platform);
+  let wrapperPath = null;
+  let tapCommand;
+  if (platform === 'win32') {
+    wrapperPath = windowsWrapperPath(home, 'statusline');
+    tapCommand = writeWindowsNodeWrapper({
+      wrapperPath,
+      executable,
+      argsTail: buildWindowsNodeArgsTail(cliPath, 'statusline'),
+      ...(resolveShortPath !== undefined ? { resolveShortPath } : {}),
+    });
+  } else {
+    tapCommand = buildStatusLineTapCommand(executable, cliPath, platform);
+  }
   const nextSettings = {
     ...existingSettings,
     statusLine: {
@@ -1175,6 +1196,7 @@ export function installStatusLineTap({
   return {
     settingsFile,
     tapCommand,
+    ...(wrapperPath ? { wrapperPath } : {}),
     chained: Boolean(chainedCommand),
     chainedCommand,
   };
@@ -1205,6 +1227,7 @@ export function uninstallStatusLineTap({ home = homedir() } = {}) {
     }
   }
   if (existsSync(chainFile)) rmSync(chainFile, { force: true });
+  removeWindowsWrapper(windowsWrapperPath(home, 'statusline'));
   return { restored, hadChained: Boolean(chain?.command && !isManagedStatusLineCommand(chain.command)) };
 }
 
@@ -1844,11 +1867,16 @@ export async function probeLiveQuotaViaAgyCli({
         { encoding: 'utf8', mode: 0o700 },
       );
 
-      // On Windows `agy` runs statusLine via `cmd /c`: using `call "<absNode>" "<script>"` (or `<absNode> "<script>"`)
-      // avoids both CWD `node.exe` hijacking and `cmd /c`'s outer-quote stripping quirk when paths contain spaces.
+      // On Windows `agy` executes statusLine via Go's `exec.Command("cmd", "/c", command)`, which
+      // escapes every `"` into `\"`. `cmd.exe` treats `\"` literally, breaking quoted executable/script
+      // paths. Use a quote-free `.cmd` wrapper inside tmpDir instead (#48).
       const statusLineCmd =
         platform === 'win32'
-          ? buildWindowsNodeInvocation(executable, `"${capScript}"`)
+          ? writeWindowsNodeWrapper({
+              wrapperPath: join(tmpDir, 'agy-family-probe-statusline.cmd'),
+              executable,
+              argsTail: buildWindowsNodeModuleArgsTail(capScript),
+            })
           : `${shQuote(executable)} ${shQuote(capScript)}`;
       writeFileSync(
         settingsFile,

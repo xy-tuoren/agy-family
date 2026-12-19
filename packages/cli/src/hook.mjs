@@ -11,10 +11,11 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   AGY_FAMILY_VERSION,
   buildSyncPayload,
+  buildWindowsNodeArgsTail,
   buildWindowsNodeInvocation,
   claimAutoSyncSlot,
   detectLocalActiveAccountHash,
@@ -22,6 +23,7 @@ import {
   fetchBoardSummary,
   fetchMemberLockStatus,
   formatMasterBindingLabel,
+  formatWindowsWrapperCommand,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   inspectStatusLineTap,
@@ -32,10 +34,13 @@ import {
   noteAutoSyncCompleted,
   readLocalActiveEmailHint,
   rememberServerSyncInterval,
+  removeWindowsWrapper,
   requestWebLoginTicket,
   resolveMasterConfigForBoard,
   sameBoardUrl,
+  windowsWrapperPath,
   writeActiveAccountCache,
+  writeWindowsNodeWrapper,
 } from '../../core/src/index.mjs';
 import { openUrlInSystemBrowser } from './browser.mjs';
 import { readHostsRegistry, resolveHostEntry, resolveHostStateDir, savedBoardCredentials } from './host.mjs';
@@ -172,18 +177,34 @@ function isManagedSkillDir(dir) {
 
 const ALLOWED_HOOK_EVENTS = new Set(['pre-invocation', 'stop', 'statusline']);
 
-export function buildHookCommand(executable, cliPath, eventArg, platform = process.platform) {
+export function buildHookCommand(executable, cliPath, eventArg, platform = process.platform, opts = {}) {
   if (!ALLOWED_HOOK_EVENTS.has(eventArg)) {
     throw new Error(`Unsupported hook event: ${eventArg}`);
   }
   if (platform === 'win32') {
-    const encodedUrl = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
-    return buildWindowsNodeInvocation(
-      executable,
-      `-e "process.argv=['node','agy-family','hook-run','${eventArg}'];import(Buffer.from('${encodedUrl}','base64').toString())"`,
-    );
+    const argsTail = buildWindowsNodeArgsTail(cliPath, eventArg);
+    if (opts?.wrapperPath) {
+      buildWindowsNodeInvocation(executable, argsTail);
+      return formatWindowsWrapperCommand(opts.wrapperPath, opts);
+    }
+    return buildWindowsNodeInvocation(executable, argsTail);
   }
   return `${shQuote(executable)} ${shQuote(cliPath)} hook-run ${eventArg}`;
+}
+
+function installHookCommand({ home, executable, cliPath, eventArg, platform, resolveShortPath }) {
+  if (!ALLOWED_HOOK_EVENTS.has(eventArg)) {
+    throw new Error(`Unsupported hook event: ${eventArg}`);
+  }
+  if (platform === 'win32') {
+    return writeWindowsNodeWrapper({
+      wrapperPath: windowsWrapperPath(home, eventArg),
+      executable,
+      argsTail: buildWindowsNodeArgsTail(cliPath, eventArg),
+      ...(resolveShortPath !== undefined ? { resolveShortPath } : {}),
+    });
+  }
+  return buildHookCommand(executable, cliPath, eventArg, platform);
 }
 
 function readHooksFile(filePath) {
@@ -199,14 +220,14 @@ function readHooksFile(filePath) {
   }
 }
 
-function stopCommand(executable, cliPath, platform) {
-  return [{ type: 'command', command: buildHookCommand(executable, cliPath, 'stop', platform), timeout: 5 }];
+function stopCommand({ home, executable, cliPath, platform, resolveShortPath }) {
+  return [{ type: 'command', command: installHookCommand({ home, executable, cliPath, eventArg: 'stop', platform, resolveShortPath }), timeout: 5 }];
 }
 
 // Binding a manager alone needs a Stop event, without changing slash commands,
 // existing memberships or a hook that the user disabled in Antigravity.
 export function configureMasterStopHook({
-  home = homedir(), executable = process.execPath, cliPath, platform = process.platform, remove = false,
+  home = homedir(), executable = process.execPath, cliPath, platform = process.platform, remove = false, resolveShortPath,
 } = {}) {
   const file = agyHooksPath(home);
   const { data, error } = readHooksFile(file);
@@ -215,9 +236,12 @@ export function configureMasterStopHook({
   if (remove) {
     if (!entry || Object.keys(entry).length !== 1 || !entry.Stop?.[0]?.command?.includes('hook-run')) return false;
     delete data[FAMILY_HOOK_NAME];
+    writeJsonAtomic(file, data);
+    removeWindowsWrapper(windowsWrapperPath(home, 'stop'));
+    return true;
   } else {
     if (entry || !cliPath) return false;
-    data[FAMILY_HOOK_NAME] = { Stop: stopCommand(executable, cliPath, platform) };
+    data[FAMILY_HOOK_NAME] = { Stop: stopCommand({ home, executable, cliPath, platform, resolveShortPath }) };
   }
   writeJsonAtomic(file, data);
   return true;
@@ -228,6 +252,7 @@ export function installAntigravityIntegration({
   executable = process.execPath,
   cliPath,
   platform = process.platform,
+  resolveShortPath,
 } = {}) {
   if (!cliPath) throw new Error('cliPath is required to install Antigravity hook.');
 
@@ -254,11 +279,11 @@ export function installAntigravityIntegration({
       PreInvocation: [
         {
           type: 'command',
-          command: buildHookCommand(executable, cliPath, 'pre-invocation', platform),
+          command: installHookCommand({ home, executable, cliPath, eventArg: 'pre-invocation', platform, resolveShortPath }),
           timeout: 15,
         },
       ],
-      Stop: stopCommand(executable, cliPath, platform),
+      Stop: stopCommand({ home, executable, cliPath, platform, resolveShortPath }),
     },
   };
   writeJsonAtomic(hooksFile, nextHooks);
@@ -280,6 +305,8 @@ export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
     writeJsonAtomic(hooksFile, next);
     removedHook = true;
   }
+  removeWindowsWrapper(windowsWrapperPath(home, 'pre-invocation'));
+  removeWindowsWrapper(windowsWrapperPath(home, 'stop'));
 
   let removedSkill = false;
   if (existsSync(skillDir)) {

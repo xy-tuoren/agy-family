@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, linkSync, symlinkSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, linkSync, symlinkSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -2807,10 +2807,16 @@ test('v0.7.11 client P0-2, P0-4 & P2-10: Windows statusLine tap, Desktop App vs 
     platform: 'win32',
   });
   assert.equal(healed.chained, false, 'corrupted self-chain must be auto-healed rather than re-chained');
+  assert.equal(healed.tapCommand.includes('"'), false, 'Windows statusLine command must not contain double quotes');
+  assert.ok(healed.wrapperPath && existsSync(healed.wrapperPath), 'Windows statusLine must create a .cmd wrapper');
+  const wrapperBody = readFileSync(healed.wrapperPath, 'utf8');
+  assert.ok(wrapperBody.includes('"C:\\nodejs\\node.exe"'), 'wrapper must pin absolute node.exe path');
+  assert.ok(wrapperBody.includes("process.argv=['node','agy-family','hook-run','statusline']"));
   assert.equal(inspectStatusLineTap({ home: slHome }).installed, true);
   assert.equal(inspectStatusLineTap({ home: slHome }).chained, false);
   const removed = uninstallStatusLineTap({ home: slHome });
   assert.equal(removed.restored, true);
+  assert.equal(existsSync(healed.wrapperPath), false, 'uninstall must remove the .cmd wrapper');
   assert.equal(JSON.parse(readFileSync(join(agySettingsDir, 'settings.json'), 'utf8')).statusLine, undefined);
 
   // 2. P0-4: Coexisting Desktop App (`personal`) + Antigravity 2.x IDE (`family`) in the SAME hour & model
