@@ -5,7 +5,7 @@ import { estimateCacheSavedUsd, isKnownModelRate } from '../../../core/src/prici
 import { normalizeModelName } from '../../../core/src/protobuf.mjs';
 import { normalizeUsageSource, USAGE_SOURCES } from '../../../core/src/usage-sources.mjs';
 import { safeVersion } from '../../../core/src/version-recovery.mjs';
-import { ARCHIVED_DEVICE_ID, resolveEffectiveMinClientVersion, runBatchRead } from '../http-utils.mjs';
+import { ARCHIVED_DEVICE_ID, normalizeCleanModeConfig, resolveEffectiveMinClientVersion, runBatchRead } from '../http-utils.mjs';
 import { compareSemverStr } from '../quota-alerts.mjs';
 import { MAX_FAMILY_MEMBERS } from '../schema.mjs';
 import { deviceDiagnostics } from '../device-activity.mjs';
@@ -890,6 +890,7 @@ export async function buildBoardPayload(
       quotaMultipliers: buildPublicQuotaMultipliersSummary(settings),
       maskPublicEmail,
       maskPublicIp,
+      cleanModeConfig: normalizeCleanModeConfig(settings.cleanModeConfig),
       minClientVersion: resolveEffectiveMinClientVersion(settings.minClientVersion),
       minClientVersionMode:
         String(settings.minClientVersion || '').trim().toLowerCase() === 'latest'

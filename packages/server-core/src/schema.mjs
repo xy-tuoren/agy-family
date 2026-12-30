@@ -23,7 +23,7 @@ export const MAX_FAMILY_MEMBERS = 6;
 // 2026-12-18.1 = member_devices.downgraded_at & retired_at, one-time device backfill, and composite query indexes.
 // 2026-12-20.1 = one-time Gemini pool watermark/solo calibration for built-in Carbon 3x quotaMultiplier (#50).
 // 2026-12-21.1 = weekly_pool_snapshots table for pre-reset per-pool usage snapshots & inverse rebalancing.
-// 2026-12-25.1 = quota_pool_changes.cycle_floor_at (#60) and member_tokens additional device invites (#57).
+// 2026-12-25.1 = backfill pending_coverage_pct & total_weight_usd on pre-release weekly_pool_snapshots tables; quota_pool_changes.cycle_floor_at (#60) and member_tokens additional device invites (#57).
 // 2026-12-26.1 = earlier hourly observations for mid-hour quota resets (#60).
 // 2026-12-28.1 = independent device activity timestamps (#68).
 // 2026-12-28.2 = optional manual lock scope (#67).
@@ -310,6 +310,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
   boardViewKey: '',
   maskPublicEmail: true,
   maskPublicIp: true,
+  cleanModeConfig: {
+    kpiMaster: true,
+    kpiTotal: false,
+    kpiQuota: false,
+    kpiCache: false,
+    ribbon: true,
+    chart: false,
+    models: false,
+    banners: false,
+    footer: false,
+  },
   minClientVersion: '',
   overQuotaAction: 'notify',
   autoLockRequireFullSync: false,
@@ -375,6 +386,13 @@ const LEGACY_COLUMN_MIGRATIONS = Object.freeze([
     [
       ['downgraded_at', 'ALTER TABLE member_devices ADD COLUMN downgraded_at INTEGER'],
       ['retired_at', 'ALTER TABLE member_devices ADD COLUMN retired_at INTEGER'],
+    ],
+  ],
+  [
+    'weekly_pool_snapshots',
+    [
+      ['pending_coverage_pct', 'ALTER TABLE weekly_pool_snapshots ADD COLUMN pending_coverage_pct REAL NOT NULL DEFAULT 0'],
+      ['total_weight_usd', 'ALTER TABLE weekly_pool_snapshots ADD COLUMN total_weight_usd REAL NOT NULL DEFAULT 0'],
     ],
   ],
 ]);

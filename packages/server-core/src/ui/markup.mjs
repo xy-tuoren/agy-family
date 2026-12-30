@@ -4,6 +4,15 @@ import { SERVER_VERSION } from '../http-utils.mjs';
 
 export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER_VERSION }) {
   return `<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <clipPath id="agfGemClip"><path d="M12 1.5C12.7 7.6 16.4 11.3 22.5 12C16.4 12.7 12.7 16.4 12 22.5C11.3 16.4 7.6 12.7 1.5 12C7.6 11.3 11.3 7.6 12 1.5Z"/></clipPath>
+    <radialGradient id="agfGemTop" cx="50%" cy="10%" r="55%"><stop offset="0%" stop-color="#EA4335"/><stop offset="100%" stop-color="#EA4335" stop-opacity="0"/></radialGradient>
+    <radialGradient id="agfGemLeft" cx="10%" cy="50%" r="55%"><stop offset="0%" stop-color="#FBBC04"/><stop offset="100%" stop-color="#FBBC04" stop-opacity="0"/></radialGradient>
+    <radialGradient id="agfGemBot" cx="50%" cy="90%" r="55%"><stop offset="0%" stop-color="#34A853"/><stop offset="100%" stop-color="#34A853" stop-opacity="0"/></radialGradient>
+    <radialGradient id="agfGemRight" cx="90%" cy="50%" r="65%"><stop offset="0%" stop-color="#4285F4"/><stop offset="100%" stop-color="#4285F4" stop-opacity="0"/></radialGradient>
+  </defs>
+</svg>
 <div class="top-progress" id="topProgress" aria-hidden="true"><div class="top-progress-bar"></div></div>
 <header class="topbar">
   <div class="brand-cluster">
@@ -18,8 +27,9 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
         <option value="5">5s</option>
         <option value="10">10s</option>
         <option value="15">15s</option>
-        <option value="30" selected>30s</option>
+        <option value="30">30s</option>
         <option value="60">1m</option>
+        <option value="120" selected>2m</option>
         <option value="300">5m</option>
         <option value="0">关闭</option>
       </select>
@@ -77,24 +87,6 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
       <button data-src="acp" hidden>ACP</button>
     </div>
   </div>
-
-  <div class="header-actions">
-    <button class="btn" id="guideBtn" data-i18n="guideBtn">加入指南</button>
-    <button class="btn" id="exportCsvBtn">
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M8 2.5V10M8 10L5 7.2M8 10L11 7.2M2.5 11.5V12.8C2.5 13.2 2.8 13.5 3.2 13.5H12.8C13.2 13.5 13.5 13.2 13.5 12.8V11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <span data-i18n="exportCsv">导出 CSV</span>
-    </button>
-    <button class="btn btn-ghost" id="langBtn">EN</button>
-    <button class="btn btn-ghost" id="themeBtn" aria-label="Toggle theme"></button>
-    <a class="btn btn-ghost" id="githubNavBtn" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer" title="GitHub · xy-tuoren/agy-family" aria-label="GitHub repository">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
-      </svg>
-    </a>
-    <button class="btn btn-primary" id="adminBtn" data-i18n="admin">家庭组管理</button>
-  </div>
 </header>
 
 <main class="shell" id="app">
@@ -103,11 +95,15 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
   <div class="callout" role="status" id="coverageBanner"></div>
   <div class="callout" role="status" id="myStatusBanner"></div>
 
-  <!-- Row 1: 4 Crisp Cursor Metric Cards -->
+  <!-- Row 1: Aligned 2-Column Top Strip (Master Quota matches Left Panel · Family Usage matches Right Column) -->
   <section class="kpi-grid">
-    <button type="button" class="kpi-card clickable" id="masterQuotaBtn">
+    <button type="button" class="kpi-card clickable" id="masterQuotaBtn" data-cm="kpiMaster">
       <div class="kpi-head">
-        <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
+        <span class="kpi-head-main">
+          <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
+          <span id="kpiMasterAcct" class="kpi-head-acct mono" hidden></span>
+          <span id="kpiMasterTier" class="mq-tier-pill" hidden></span>
+        </span>
         <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">立即同步</span>
       </div>
       <div id="kpiMasterBody">
@@ -116,7 +112,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
       <div class="kpi-sub mono" id="kpiMasterSub"></div>
     </button>
 
-    <div class="kpi-card">
+    <div class="kpi-card" data-cm="kpiTotal">
       <div class="kpi-head">
         <span id="heroEyebrow" data-i18n="heroSpend">今日家庭组总用量</span>
         <span class="mono" id="heroPacingReset" style="color:var(--muted)"></span>
@@ -126,26 +122,6 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
         <span class="delta-badge mono" id="heroDeltaBadge" style="display:none"></span>
       </div>
       <div class="kpi-sub mono" id="heroCapContext"></div>
-    </div>
-
-    <div class="kpi-card">
-      <div class="kpi-head">
-        <span data-i18n="kpiQuota">配额状态</span>
-        <span class="mono" id="kpiSeatsBadge">0 / 6</span>
-      </div>
-      <div class="kpi-val-row" id="kpiQuotaMain"></div>
-      <div class="kpi-sub" id="kpiQuotaSub"></div>
-    </div>
-
-    <div class="kpi-card">
-      <div class="kpi-head">
-        <span data-i18n="kpiCache">缓存命中与端侧</span>
-        <span class="mono" id="kpiClientSplit"></span>
-      </div>
-      <div class="kpi-val-row">
-        <div class="kpi-val" id="kpiCacheVal">—</div>
-      </div>
-      <div class="kpi-sub mono" id="kpiCacheSub"></div>
     </div>
   </section>
 
@@ -163,6 +139,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           <h2 class="panel-h2" data-i18n="membersPanelTitle">成员配额与已上报用量</h2>
           <span class="panel-caption" id="rulesLine"></span>
         </div>
+        <span class="panel-caption ribbon-head-note" id="shareRibbonCaption"></span>
       </div>
       <div class="ribbon-strip" id="ribbonStrip">
         <div class="ribbon-track" id="shareRibbon"></div>
@@ -185,7 +162,29 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     </div>
 
     <div class="telemetry-col">
-      <div class="panel-card">
+      <div class="telemetry-kpi-row">
+        <div class="kpi-card" data-cm="kpiQuota">
+          <div class="kpi-head">
+            <span data-i18n="kpiQuota">配额状态</span>
+            <span class="mono" id="kpiSeatsBadge">0 / 6</span>
+          </div>
+          <div class="kpi-val-row" id="kpiQuotaMain"></div>
+          <div class="kpi-sub" id="kpiQuotaSub"></div>
+        </div>
+
+        <div class="kpi-card" data-cm="kpiCache">
+          <div class="kpi-head">
+            <span data-i18n="kpiCache">缓存命中与端侧</span>
+            <span class="mono" id="kpiClientSplit"></span>
+          </div>
+          <div class="kpi-val-row">
+            <div class="kpi-val" id="kpiCacheVal">—</div>
+          </div>
+          <div class="kpi-sub mono" id="kpiCacheSub"></div>
+        </div>
+      </div>
+
+      <div class="panel-card" data-cm="chart">
         <div class="panel-load-line" aria-hidden="true"></div>
         <div class="panel-head">
           <div style="display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;min-width:0">
@@ -205,7 +204,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
         </div>
       </div>
 
-      <div class="panel-card">
+      <div class="panel-card" data-cm="models">
         <div class="panel-head">
           <h2 class="panel-h2" data-i18n="modelTitle">模型使用占比</h2>
           <span class="panel-caption" id="modelSubCaption" data-i18n="modelSub">三级缓存定价 · 金额仅作参考</span>
@@ -218,15 +217,60 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     </div>
   </section>
 
-  <footer class="foot">
+  <footer class="foot" data-cm="footer">
     <span data-i18n="privacyNote">客户端在本机识别账号。看板接收用量、额度及设备与账号校验信息，不接收对话、代码、文件路径或 Google 凭据。</span>
     <span class="foot-right mono">
-      <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
       <span aria-hidden="true">·</span>
       <span id="footerVersion">agy-family v${serverVersion} · MIT</span>
     </span>
   </footer>
 </main>
+
+<div class="header-actions" role="toolbar" aria-label="Quick actions">
+  <button type="button" class="btn dock-btn dock-btn-primary" id="adminBtn" data-tip="家庭组管理" title="家庭组管理" aria-label="家庭组管理">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .69.4 1.31 1.02 1.6.16.07.33.11.49.11H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </svg>
+    <span class="sr-only" data-i18n="admin">家庭组管理</span>
+  </button>
+  <div class="dock-group">
+    <button type="button" class="btn btn-ghost dock-btn" id="guideBtn" data-tip="加入指南" title="加入指南" aria-label="加入指南">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2V5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg>
+      <span class="sr-only" data-i18n="guideBtn">加入指南</span>
+    </button>
+    <button type="button" class="btn btn-ghost dock-btn" id="exportCsvBtn" data-tip="导出 CSV" title="导出 CSV" aria-label="导出 CSV">
+      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2.5V10M8 10L5 7.2M8 10L11 7.2M2.5 11.5V12.8C2.5 13.2 2.8 13.5 3.2 13.5H12.8C13.2 13.5 13.5 13.2 13.5 12.8V11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="sr-only" data-i18n="exportCsv">导出 CSV</span>
+    </button>
+    <button type="button" class="btn btn-ghost dock-btn" id="cleanModeBtn" data-tip="切换为清爽模式" title="切换为清爽模式" aria-label="切换为清爽模式" aria-pressed="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M4 10H20M10 10V20" stroke="currentColor" stroke-width="1.6"/>
+      </svg>
+      <span class="sr-only" id="cleanModeBtnLabel">清爽</span>
+    </button>
+    <button type="button" class="btn btn-ghost dock-btn" id="langBtn" data-tip="Switch to English" title="Switch to English" aria-label="Switch to English">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M3.5 9h17M3.5 15h17M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18" stroke="currentColor" stroke-width="1.5"/>
+      </svg>
+      <span class="sr-only" id="langBtnLabel">EN</span>
+    </button>
+    <button type="button" class="btn btn-ghost dock-btn" id="themeBtn" data-tip="切换主题" title="切换主题" aria-label="Toggle theme"></button>
+  </div>
+</div>
 
 <!-- Onboarding Guide Modal -->
 <div class="overlay" id="guideOverlay" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
@@ -254,7 +298,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
 <div class="overlay" id="adminOverlay" role="dialog" aria-modal="true" aria-labelledby="adminActiveTitle">
   <div class="settings-modal is-locked" id="adminModal">
     <aside class="settings-sidebar" id="adminSidebar">
-      <div>
+      <div class="sidebar-main">
         <div class="sidebar-head">
           <div class="sidebar-title" data-i18n="adminPanel">家庭组管理</div>
           <div class="sidebar-sub mono" id="memberSeatsHint">Google Family · max 6</div>
@@ -265,11 +309,18 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           <button data-tab="snapshots"><span data-i18n="tabSnapshots">历史用量快照</span></button>
           <button data-tab="rules"><span data-i18n="tabRules">配额与规则</span></button>
           <button data-tab="notify"><span data-i18n="tabNotify">通知设置</span></button>
+          <button data-tab="privacy"><span data-i18n="tabPrivacy">访问与隐私</span></button>
           <button data-tab="audit"><span data-i18n="tabAudit">防篡改审计</span></button>
         </nav>
       </div>
-      <div>
-        <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
+      <div class="sidebar-foot">
+        <button type="button" class="btn btn-sm sidebar-lock-btn" id="adminLockBtn" style="display:none">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1.8" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M5.4 7.2V5.1a2.6 2.6 0 0 1 5.2 0v2.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <span data-i18n="lock">锁定退出</span>
+        </button>
         <button type="button" class="sidebar-ver mono" id="adminSidebarVersion" title="点击查看版本与更新">v${serverVersion}</button>
       </div>
     </aside>
@@ -411,18 +462,22 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           </div>
         </div>
 
-        <!-- Tab 2b: Weekly Usage Snapshots -->
+        <!-- Tab 2b: Weekly Usage Snapshots & Monthly True Shares -->
         <div class="tab-pane" id="pane-snapshots">
           <div class="wk-snap-top">
             <div class="wk-snap-top-left">
-              <div class="sec-h" data-i18n="snapshotsHead" style="margin:0">每周池用量快照</div>
+              <div class="sec-h" id="adminSnapshotsHeading" data-i18n="snapshotsHead" style="margin:0">每周池用量快照</div>
               <span class="ntag ntag-gray mono" id="adminSnapshotsCount" style="display:none"></span>
             </div>
-            <div id="adminSnapshotsPoolTabs"></div>
+            <div class="wk-snap-top-right">
+              <div id="adminSnapshotsViewTabs"></div>
+              <div id="adminSnapshotsPoolTabs"></div>
+            </div>
           </div>
-          <div class="wk-snap-intro" data-i18n="snapshotsIntro">
+          <div class="wk-snap-intro" id="adminSnapshotsIntro" data-i18n="snapshotsIntro">
             系统在每次周额度重置前自动封存 Gemini 与 Claude 各池成员消耗比例；可回看每周明细，或任选一周一键反向生成配额。
           </div>
+          <div id="adminMonthlyWeightBar" class="mo-weight-bar" style="display:none"></div>
           <div id="adminSnapshotsList" class="wk-snap-list"></div>
         </div>
 
@@ -529,45 +584,6 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
                 </span>
                 <span class="agf-switch">
                   <input type="checkbox" role="switch" id="setUnlimitedClaude" class="agf-switch-input" />
-                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
-                </span>
-              </label>
-            </div>
-          </section>
-
-          <section class="settings-section">
-            <div class="settings-section-head" data-i18n="secAccessPrivacy">访问与隐私</div>
-            <div class="settings-group settings-group-list">
-              <div class="setting-row setting-row-access">
-                <div class="setting-row-copy">
-                  <div class="setting-row-title" data-i18n="accessModeLbl">看板访问权限</div>
-                  <div class="setting-row-desc" id="accessModeHint">推荐 · 零密码，成员通过 agy-family open 免密进入</div>
-                </div>
-                <input type="hidden" id="setAccessMode" value="cli-only" />
-                <div class="seg-pick" id="accessModeSeg" role="radiogroup" aria-label="看板访问权限">
-                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="true" data-access="cli-only" data-i18n="accessCliOnlyShort">仅限成员登录</button>
-                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="false" data-access="public" data-i18n="accessPublicShort">公开只读</button>
-                </div>
-              </div>
-
-              <label class="setting-row setting-switch-row" for="setMaskEmail">
-                <span class="setting-row-copy">
-                  <span class="setting-row-title" data-i18n="maskEmailLbl">页面邮箱脱敏</span>
-                  <span class="setting-row-desc" id="maskEmailDesc">已开启 · 看板显示为 <code class="inline-preview mono">xy***@gmail.com</code></span>
-                </span>
-                <span class="agf-switch">
-                  <input type="checkbox" role="switch" id="setMaskEmail" class="agf-switch-input" checked />
-                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
-                </span>
-              </label>
-
-              <label class="setting-row setting-switch-row" for="setMaskIp">
-                <span class="setting-row-copy">
-                  <span class="setting-row-title" data-i18n="maskIpLbl">页面 IP 脱敏</span>
-                  <span class="setting-row-desc" id="maskIpDesc">已开启 · 看板显示为 <code class="inline-preview mono">104.233.*.*</code></span>
-                </span>
-                <span class="agf-switch">
-                  <input type="checkbox" role="switch" id="setMaskIp" class="agf-switch-input" checked />
                   <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
                 </span>
               </label>
@@ -689,7 +705,142 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           <div id="adminAlertsList" class="log-list"></div>
         </div>
 
-        <!-- Tab 5: Integrity Audit -->
+        <!-- Tab 5: Access, Privacy & Clean Mode -->
+        <div class="tab-pane" id="pane-privacy">
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="secAccessPrivacy">访问与隐私</div>
+            <div class="settings-group settings-group-list">
+              <div class="setting-row setting-row-access">
+                <div class="setting-row-copy">
+                  <div class="setting-row-title" data-i18n="accessModeLbl">看板访问权限</div>
+                  <div class="setting-row-desc" id="accessModeHint">推荐 · 零密码，成员通过 agy-family open 免密进入</div>
+                </div>
+                <input type="hidden" id="setAccessMode" value="cli-only" />
+                <div class="seg-pick" id="accessModeSeg" role="radiogroup" aria-label="看板访问权限">
+                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="true" data-access="cli-only" data-i18n="accessCliOnlyShort">仅限成员登录</button>
+                  <button type="button" class="seg-pick-btn" role="radio" aria-checked="false" data-access="public" data-i18n="accessPublicShort">公开只读</button>
+                </div>
+              </div>
+
+              <label class="setting-row setting-switch-row" for="setMaskEmail">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="maskEmailLbl">页面邮箱脱敏</span>
+                  <span class="setting-row-desc" id="maskEmailDesc">已开启 · 看板显示为 <code class="inline-preview mono">xy***@gmail.com</code></span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setMaskEmail" class="agf-switch-input" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+
+              <label class="setting-row setting-switch-row" for="setMaskIp">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="maskIpLbl">页面 IP 脱敏</span>
+                  <span class="setting-row-desc" id="maskIpDesc">已开启 · 看板显示为 <code class="inline-preview mono">104.233.*.*</code></span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setMaskIp" class="agf-switch-input" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="settings-section-head" data-i18n="secCleanMode">清爽模式显示模块</div>
+            <div class="settings-inline-hint" style="margin:0 0 8px" data-i18n="cleanModeHint">清爽模式下自动隐藏全部小字说明。可在下方配置哪些首页模块在清爽模式下保持显示，成员可通过右下角按钮随时在清爽与完整模式间切换。</div>
+            <div class="settings-group settings-group-list" id="cleanModeSwitchList">
+              <label class="setting-row setting-switch-row" for="setCmKpiMaster">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmKpiMaster">主号订阅额度卡片</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmKpiMaster" class="agf-switch-input" data-cm-key="kpiMaster" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmKpiTotal">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmKpiTotal">家庭组总用量卡片</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmKpiTotal" class="agf-switch-input" data-cm-key="kpiTotal" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmKpiQuota">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmKpiQuota">配额状态卡片</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmKpiQuota" class="agf-switch-input" data-cm-key="kpiQuota" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmKpiCache">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmKpiCache">缓存命中与端侧卡片</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmKpiCache" class="agf-switch-input" data-cm-key="kpiCache" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmRibbon">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmRibbon">成员占比条</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmRibbon" class="agf-switch-input" data-cm-key="ribbon" checked />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmChart">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmChart">24 小时 / 按日走势图</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmChart" class="agf-switch-input" data-cm-key="chart" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmModels">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmModels">模型使用占比</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmModels" class="agf-switch-input" data-cm-key="models" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmBanners">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmBanners">顶部待核对横幅</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmBanners" class="agf-switch-input" data-cm-key="banners" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="setting-row setting-switch-row" for="setCmFooter">
+                <span class="setting-row-copy">
+                  <span class="setting-row-title" data-i18n="cmFooter">底部页脚</span>
+                </span>
+                <span class="agf-switch">
+                  <input type="checkbox" role="switch" id="setCmFooter" class="agf-switch-input" data-cm-key="footer" />
+                  <span class="agf-switch-track" aria-hidden="true"><span class="agf-switch-thumb"></span></span>
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <div class="rules-save-bar">
+            <button class="btn btn-primary" id="savePrivacyBtn" data-i18n="savePrivacy">保存隐私与显示配置</button>
+            <span id="privacyMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
+          </div>
+        </div>
+
+        <!-- Tab 6: Integrity Audit -->
         <div class="tab-pane" id="pane-audit">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
             <div class="sec-h" data-i18n="integrityTitle" style="margin:0">防篡改审计与离线巡检</div>

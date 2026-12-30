@@ -13,6 +13,7 @@ import {
   ARCHIVED_DEVICE_ID,
   buildSubscriptionQuotaParams,
   inferPublicOrigin,
+  normalizeCleanModeConfig,
   normalizeMinClientVersionSetting,
   parseMemberEmailInput,
   parseQuotaPctInput,
@@ -1190,6 +1191,13 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       const n = Number(body.monthlyPlanCost);
       body.monthlyPlanCost = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
     }
+    if (body && body.cycleResetDay !== undefined) {
+      const d = Math.floor(Number(body.cycleResetDay));
+      if (!Number.isFinite(d) || d < 1 || d > 31) {
+        return adminJsonRes({ error: '付费账单日须为 1 到 31 之间的整数。' }, 400);
+      }
+      body.cycleResetDay = d;
+    }
     if (body && body.boardAccessMode !== undefined) {
       body.boardAccessMode = body.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
     }
@@ -1198,6 +1206,9 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     }
     if (body && body.maskPublicIp !== undefined) {
       body.maskPublicIp = Boolean(body.maskPublicIp);
+    }
+    if (body && body.cleanModeConfig !== undefined) {
+      body.cleanModeConfig = normalizeCleanModeConfig(body.cleanModeConfig);
     }
     if (body && body.monthlyPlanCurrency !== undefined) {
       const cur = String(body.monthlyPlanCurrency || 'USD').toUpperCase();

@@ -1471,12 +1471,12 @@ test('master subscription quota: only manager or admin API updates master quota,
   assert.equal(rightJson.masterSubscriptionQuota.planTier, 'Google AI Pro');
   assert.equal(rightJson.masterSubscriptionQuota.gemini.fiveHourPct, 66);
 
-  // 5. HTML exposes Master Subscription Quota UI, auto-refresh selector (default 30s), and DELETE clears it cleanly
+  // 5. HTML exposes Master Subscription Quota UI, auto-refresh selector (default 2m), and DELETE clears it cleanly
   const html = await (await req('/')).text();
   assert.ok(html.includes('masterQuotaBtn'));
   assert.ok(html.includes('pane-master'));
   assert.ok(html.includes('id="autoRefreshSelect"'));
-  assert.ok(html.includes('<option value="30" selected>30s</option>'));
+  assert.ok(html.includes('<option value="120" selected>2m</option>'));
 
   const clr = await (await req('/api/admin/master-quota', { method: 'DELETE', headers: adminHeaders })).json();
   assert.equal(clr.masterSubscriptionQuota.configured, false);
@@ -1830,7 +1830,8 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
 
   const html = await (await req('/')).text();
   assert.ok(html.includes('boardVersionBadge'));
-  assert.ok(html.includes('githubNavBtn'));
+  assert.ok(html.includes('footerGithubLink'));
+  assert.ok(!html.includes('id="githubNavBtn"'));
   assert.ok(html.includes('https://github.com/xy-tuoren/agy-family'));
   assert.ok(html.includes('copyUpgradeCmdBtn'));
   assert.ok(html.includes('renderClientVersionTag'));
@@ -8635,6 +8636,128 @@ test('admin can delete individual member devices (keep usage by default or purge
   assert.match(html, /id="confirmOptCheck"/);
 });
 
+test('dashboard UI polish: vertical semi-transparent bottom-right icon dock, footer GitHub icon, per-segment right-aligned clickable legend, and responsive admin lock button', () => {
+  const html = renderDashboardHtml({ boardTitle: 'UI Polish Test' });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'dashboard HTML should contain an inline script block');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'inline dashboard script must parse cleanly');
+
+  // 1) Vertical semi-transparent bottom-right .header-actions (4-icon .dock-group + standalone orange #adminBtn)
+  assert.match(html, /<\/main>\s*<div class="header-actions" role="toolbar"/);
+  assert.match(html, /\.header-actions\s*\{[^}]*position:\s*fixed;[^}]*flex-direction:\s*column;[^}]*opacity:\s*0\.78;/s);
+  assert.match(html, /<button[^>]*id="adminBtn"[\s\S]*<\/button>\s*<div class="dock-group">/);
+  for (const id of ['guideBtn', 'exportCsvBtn', 'langBtn', 'themeBtn', 'adminBtn']) {
+    assert.match(html, new RegExp(`id="${id}"`), `vertical icon dock must include #${id}`);
+  }
+  assert.doesNotMatch(html, /id="githubNavBtn"/, 'duplicate top/dock GitHub button should be merged into footer');
+  assert.match(html, /class="btn dock-btn dock-btn-primary"\s+id="adminBtn"/, '#adminBtn should use distinct primary accent class');
+  assert.match(html, /body\.modal-open\s+\.header-actions\s*\{[^}]*pointer-events:\s*none;/s);
+
+  // 2) Footer GitHub link includes Octocat SVG icon before GitHub text
+  const footerGhMatch = html.match(/<a[^>]*id="footerGithubLink"[^>]*>[\s\S]*?<\/a>/);
+  assert.ok(footerGhMatch, '#footerGithubLink should be present');
+  assert.match(footerGhMatch[0], /<svg[\s\S]*<\/svg>\s*<span>GitHub<\/span>/);
+
+  // 3) Responsive #adminLockBtn with icon + inner data-i18n span and no inline width:100%
+  assert.match(html, /<button[^>]*id="adminLockBtn"[^>]*>/);
+  const lockBtnTag = html.match(/<button[^>]*id="adminLockBtn"[^>]*>[\s\S]*?<\/button>/)?.[0] || '';
+  assert.ok(lockBtnTag.includes('class="btn btn-sm sidebar-lock-btn"'), 'lock button should use .sidebar-lock-btn');
+  assert.ok(!lockBtnTag.includes('width:100%'), 'lock button must not hardcode inline width:100%');
+  assert.ok(lockBtnTag.includes('<span data-i18n="lock">'), 'lock button label span should carry data-i18n="lock"');
+  assert.match(html, /\.settings-modal\.is-locked\s+\.settings-sidebar\s*\{\s*display:\s*none;/);
+  assert.match(html, /\.settings-modal:not\(\.is-locked\)\s+\.settings-sidebar\s*\{[^}]*display:\s*grid;/s);
+
+  // 4) Unified bar+label segment buttons with top-right caption, borderless/paddingless label, and per-cycle dismissible reconcile banner
+  assert.match(html, /class="panel-caption ribbon-head-note"\s+id="shareRibbonCaption"/);
+  assert.match(html, /\.ribbon-label\s*\{[^}]*padding:\s*0;[^}]*border:\s*none;/s);
+  assert.match(scriptMatch[1], /class="ribbon-seg ribbon-seg-btn/);
+  assert.match(scriptMatch[1], /class="ribbon-bar"/);
+  assert.match(scriptMatch[1], /class="ribbon-label"/);
+  assert.match(scriptMatch[1], /data-dismiss-reconcile=/);
+  assert.match(scriptMatch[1], /agf_dismiss_reconcile_key/);
+  assert.match(scriptMatch[1], /data-dismiss-coverage=/);
+  assert.match(scriptMatch[1], /agf_dismiss_coverage_key/);
+  assert.match(scriptMatch[1], /function layoutShareLegend\(\)/);
+  assert.match(scriptMatch[1], /function syncLegendActiveState\(\)/);
+});
+
+test('clean mode and standalone privacy tab: dock toggle, module config, hidden small text, and settings persistence', async () => {
+  const html = renderDashboardHtml({ boardTitle: 'Clean Mode Test' });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'dashboard HTML should contain an inline script block');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'inline dashboard script must parse cleanly');
+
+  // 1) Right-side dock includes #cleanModeBtn inside .dock-group
+  assert.match(html, /<div class="dock-group">[\s\S]*id="cleanModeBtn"[\s\S]*<\/div>/);
+
+  // 2) Privacy tab is standalone and placed right after Notifications and before Integrity audit
+  assert.match(
+    html,
+    /data-tab="notify"[\s\S]*data-tab="privacy"[\s\S]*data-tab="audit"/,
+  );
+  assert.match(html, /id="pane-privacy"/);
+  assert.match(html, /id="cleanModeSwitchList"/);
+  assert.match(html, /id="savePrivacyBtn"/);
+  // Access & privacy controls live inside #pane-privacy, not #pane-rules
+  const rulesPane = html.match(/id="pane-rules">([\s\S]*?)id="pane-notify"/)?.[1] || '';
+  assert.doesNotMatch(rulesPane, /id="setAccessMode"/, 'access & privacy must be moved out of #pane-rules');
+  const privacyPane = html.match(/id="pane-privacy">([\s\S]*?)id="pane-audit"/)?.[1] || '';
+  assert.match(privacyPane, /id="setAccessMode"/);
+  assert.match(privacyPane, /id="setMaskEmail"/);
+  assert.match(privacyPane, /id="setMaskIp"/);
+  assert.match(privacyPane, /data-cm-key="chart"/);
+  assert.doesNotMatch(privacyPane, /id="setCmKpiTotal"[^>]*checked/, 'kpiTotal should default to hidden in clean mode');
+  assert.doesNotMatch(privacyPane, /id="setCmKpiQuota"[^>]*checked/, 'kpiQuota should default to hidden in clean mode');
+
+  // 3) Clean mode CSS hides small helper descriptions, Tokens/steps column, and device row
+  //    while keeping online status (.member-sub), inline master account (#kpiMasterAcct), reported share cost (td.col-share .sub-cell), and over-quota alerts (#myStatusBanner, #reconcileBanner) visible
+  assert.match(html, /id="kpiMasterTitle"[\s\S]*id="kpiMasterAcct"/, 'master account should render inline after #kpiMasterTitle');
+  assert.match(html, /html\[data-clean-mode="on"\]\s+\.kpi-sub[\s\S]*\.panel-caption[\s\S]*\.member-dev-row[\s\S]*th\.col-tok[\s\S]*td\.col-tok[\s\S]*display:\s*none\s*!important;/);
+  assert.doesNotMatch(html, /html\[data-clean-mode="on"\]\s+td\.col-share\s+\.sub-cell/, 'clean mode should keep reported share cost visible');
+  assert.doesNotMatch(html, /html\[data-clean-mode="on"\]\s+\.member-sub/, 'clean mode should keep .member-sub (online status + account email) visible');
+  assert.doesNotMatch(html, /data-cm-banners="hide"\]\s+#myStatusBanner/, 'clean mode should keep #myStatusBanner (personal over-quota alert) visible');
+  assert.doesNotMatch(html, /data-cm-banners="hide"\]\s+#reconcileBanner/, 'clean mode should keep #reconcileBanner (master quota alert) visible');
+  assert.match(html, /html\[data-clean-mode="on"\]\[data-cm-chart="hide"\]\[data-cm-models="show"\]\s+\.telemetry-col[\s\S]*grid-template-rows:\s*minmax\(0,\s*1fr\);/);
+  assert.match(html, /html\[data-clean-mode="on"\]\[data-cm-any-telemetry="hide"\]\s+\.workspace-grid/);
+
+  // 4) Server persists and returns normalized cleanModeConfig via PATCH /api/admin/settings & GET /api/board
+  const adminKey = 'adm_clean_mode_test';
+  const db = createSqliteAdapter(':memory:');
+  const app = createApp({ db, adminKey, autoMigrate: true });
+  const req = (path, init = {}) =>
+    app(new Request(`https://board.test${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'agy-family',
+        ...(init.headers || {}),
+      },
+    }));
+
+  const patchRes = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: { 'X-Admin-Key': adminKey },
+    body: JSON.stringify({
+      cleanModeConfig: { kpiMaster: false, chart: true, models: 'invalid', unknownKey: true },
+    }),
+  });
+  assert.equal(patchRes.status, 200);
+  const patchData = await patchRes.json();
+  assert.equal(patchData.settings.cleanModeConfig.kpiMaster, false);
+  assert.equal(patchData.settings.cleanModeConfig.chart, true);
+  assert.equal(patchData.settings.cleanModeConfig.models, false, 'invalid boolean should fall back to default false');
+  assert.equal('unknownKey' in patchData.settings.cleanModeConfig, false, 'unknown keys must be stripped');
+
+  const boardRes = await req('/api/board?period=7d');
+  assert.equal(boardRes.status, 200);
+  const board = await boardRes.json();
+  assert.equal(board.rules.cleanModeConfig.kpiMaster, false);
+  assert.equal(board.rules.cleanModeConfig.kpiTotal, false);
+  assert.equal(board.rules.cleanModeConfig.kpiQuota, false);
+  assert.equal(board.rules.cleanModeConfig.chart, true);
+  assert.equal(board.rules.cleanModeConfig.ribbon, true);
+});
+
 test('Issue #50: decoupled model quota multipliers prevent Carbon 3x burn from inflating idle Neon teammates, preserve live models.dev pricing sync, and prevent false solo-rate flags', async (t) => {
   const db = createSqliteAdapter(':memory:');
   t.after(() => db.close());
@@ -9239,7 +9362,6 @@ test('reconcileFamilySubscriptionQuota: fresh same-window observation within 2% 
   const manualRes = reconcileFamilySubscriptionQuota(manualRows, members, now);
   assert.equal(manualRes.masterSubscriptionQuota.gemini.weeklyPct, 30.8);
   assert.equal(manualRes.masterSubscriptionQuota.windowObservedAt['gemini-weekly'], olderAt);
-
   // Large upward jump (> 2%) must NOT refresh observation timestamp (anti-rollback safety)
   rows[0].gemini_weekly_pct = 45.0;
   const blocked = reconcileFamilySubscriptionQuota(rows, members, now);

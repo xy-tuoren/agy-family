@@ -720,12 +720,12 @@ function syncRulesControlsUi() {
   document.getElementById('clearMinClientVerBtn')?.addEventListener('click', markRulesDirty);
 })();
 
-const ALLOWED_REFRESH_SECS = [0, 5, 10, 15, 30, 60, 300];
+const ALLOWED_REFRESH_SECS = [0, 5, 10, 15, 30, 60, 120, 300];
 let autoRefreshSec = (() => {
   const raw = localStorage.getItem('agf_refresh_sec');
-  if (raw === null || raw === '') return 30;
+  if (raw === null || raw === '') return 120;
   const n = Number(raw);
-  return ALLOWED_REFRESH_SECS.includes(n) ? n : 30;
+  return ALLOWED_REFRESH_SECS.includes(n) ? n : 120;
 })();
 let autoRefreshTimer = null;
 let lastBoardFetchedAt = 0;
@@ -747,8 +747,8 @@ function formatRefreshLabel(sec) {
 
 function computeEffectiveRefreshDelayMs() {
   let delayMs = autoRefreshSec * 1000;
-  if (Date.now() - lastUserInteractionAt > 300_000 && delayMs < 30_000) {
-    delayMs = 30_000;
+  if (Date.now() - lastUserInteractionAt > 300_000 && delayMs > 0 && delayMs < 300_000) {
+    delayMs = 300_000;
   }
   if (typeof consecutiveBoardErrors === 'number' && consecutiveBoardErrors > 0) {
     delayMs = Math.min(300_000, delayMs * Math.pow(2, Math.min(consecutiveBoardErrors, 4)));
@@ -794,7 +794,7 @@ function maybeWakeAutoRefresh() {
 
 document.getElementById('autoRefreshSelect')?.addEventListener('change', (ev) => {
   const n = Number(ev.target.value);
-  autoRefreshSec = ALLOWED_REFRESH_SECS.includes(n) ? n : 30;
+  autoRefreshSec = ALLOWED_REFRESH_SECS.includes(n) ? n : 120;
   localStorage.setItem('agf_refresh_sec', String(autoRefreshSec));
   showToast(
     autoRefreshSec > 0
@@ -1367,6 +1367,11 @@ document.getElementById('guideOverlay').addEventListener('click', (e) => {
   }
 });
 
+document.getElementById('cleanModeBtn')?.addEventListener('click', () => {
+  cleanMode = !cleanMode;
+  localStorage.setItem('agf_clean_mode', cleanMode ? '1' : '0');
+  applyCleanMode();
+});
 document.getElementById('langBtn').addEventListener('click', () => {
   lang = lang === 'zh' ? 'en' : 'zh';
   localStorage.setItem('agf_lang', lang);
@@ -1514,6 +1519,40 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
     }
   });
 });
+document.getElementById('savePrivacyBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('savePrivacyBtn');
+  const msg = document.getElementById('privacyMsg');
+  const nextCleanModeConfig = {};
+  document.querySelectorAll('#cleanModeSwitchList input[data-cm-key]').forEach((inp) => {
+    const key = inp.getAttribute('data-cm-key');
+    if (key) nextCleanModeConfig[key] = Boolean(inp.checked);
+  });
+  await withBtnLoading(btn, async () => {
+    try {
+      const res = await adminReq('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
+          maskPublicEmail: Boolean(document.getElementById('setMaskEmail')?.checked),
+          maskPublicIp: Boolean(document.getElementById('setMaskIp')?.checked),
+          cleanModeConfig: nextCleanModeConfig,
+        }),
+      });
+      if (typeof normalizeClientCleanModeConfig === 'function') {
+        cleanModeConfig = normalizeClientCleanModeConfig(res?.settings?.cleanModeConfig || nextCleanModeConfig);
+        applyCleanMode();
+      }
+      const txt = lang === 'zh' ? '✓ 已保存隐私与显示配置' : '✓ Saved privacy & display settings';
+      if (msg) { msg.style.color = 'var(--good)'; msg.textContent = txt; }
+      showToast(txt, 'ok');
+      fetchBoard();
+    } catch (e) {
+      if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = e.message; }
+      showToast(e.message, 'err');
+    }
+  });
+});
+
 document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
   const btn = document.getElementById('saveSettingsBtn');
   const nextViewKey = document.getElementById('setViewKey').value.trim();
@@ -1526,9 +1565,6 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
           overQuotaAction: document.getElementById('setOverQuotaAction')?.value || 'notify',
           autoLockRequireFullSync: Boolean(document.getElementById('setAutoLockRequireFullSync')?.checked),
-          boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
-          maskPublicEmail: Boolean(document.getElementById('setMaskEmail')?.checked),
-          maskPublicIp: Boolean(document.getElementById('setMaskIp')?.checked),
           unlimitedQuotaPools: [
             ...(document.getElementById('setUnlimitedGemini')?.checked ? ['gemini'] : []),
             ...(document.getElementById('setUnlimitedClaude')?.checked ? ['thirdParty'] : []),

@@ -4,7 +4,10 @@ import { SERVER_VERSION } from '../http-utils.mjs';
 import { renderVersionReports } from './version-recovery.mjs';
 import { safeVersion } from '../../../core/src/version-recovery.mjs';
 import { formatPendingWindow } from '../../../core/src/quota-display.mjs';
-import { computeInverseQuotaAllocation } from '../weekly-snapshots.mjs';
+import {
+  computeInverseQuotaAllocation,
+  computeMonthlyPoolShares,
+} from '../weekly-snapshots.mjs';
 
 export function renderScriptCore({ serverVersion = SERVER_VERSION } = {}) {
   return `const __name = (target) => target;
@@ -23,6 +26,7 @@ document.addEventListener('click', async (event) => {
 });
 const formatPendingWindow = ${formatPendingWindow.toString()};
 const computeInverseQuotaAllocation = ${computeInverseQuotaAllocation.toString()};
+const computeMonthlyPoolShares = ${computeMonthlyPoolShares.toString()};
 const I18N = {
   zh: {
     today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天',
@@ -40,7 +44,7 @@ const I18N = {
     ok: '份额内', warn: '略超份额', over: '超出份额', online: '在线', idle: '闲置', offline: '离线', never: '尚未同步',
     adminPanel: '家庭组管理', unlockHead: '解锁家庭组管理控制台',
     adminKeyLbl: '输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁控制台',
-    tabMembers: '家庭成员', tabMaster: '主号订阅', tabSnapshots: '历史用量快照', tabRules: '配额与规则', tabNotify: '通知设置', tabAudit: '防篡改审计',
+    tabMembers: '家庭成员', tabMaster: '主号订阅', tabSnapshots: '历史用量快照', tabRules: '配额与规则', tabNotify: '通知设置', tabPrivacy: '访问与隐私', tabAudit: '防篡改审计',
     snapshotsHead: '每周池用量快照',
     snapshotsIntro: '系统在每次周额度重置前自动封存 Gemini 与 Claude 各池成员消耗比例；可回看每周明细，或任选一周一键反向生成配额。',
     addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '主号（家庭组管理员）',
@@ -58,6 +62,18 @@ const I18N = {
     rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；可将仅享受网页端（如 Gemini Web / Google One）、不含 Antigravity 额度的成员设为 0%，不占共享池份额且不阻断校准，一旦误用 Antigravity 将立即标红超额。限额随主号周额度重置自动归零，历史用量永久保留。',
     secGeneralSync: '基础与同步',
     secAccessPrivacy: '访问与隐私',
+    secCleanMode: '清爽模式显示模块',
+    cleanModeHint: '清爽模式下自动隐藏全部小字说明。可在下方配置哪些首页模块在清爽模式下保持显示，成员可通过右下角按钮随时在清爽与完整模式间切换。',
+    cmKpiMaster: '主号订阅额度卡片',
+    cmKpiTotal: '家庭组总用量卡片',
+    cmKpiQuota: '配额状态卡片',
+    cmKpiCache: '缓存命中与端侧卡片',
+    cmRibbon: '成员占比条',
+    cmChart: '24 小时 / 按日走势图',
+    cmModels: '模型使用占比',
+    cmBanners: '顶部待核对横幅',
+    cmFooter: '底部页脚',
+    savePrivacy: '保存隐私与显示配置',
     secPricing: '参考定价',
     secUnit: '秒',
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
@@ -120,7 +136,7 @@ const I18N = {
     ok: 'Balanced', warn: 'Above share', over: 'Over share', online: 'Online', idle: 'Idle', offline: 'Offline', never: 'No sync yet',
     adminPanel: 'Family manager', unlockHead: 'Unlock Family Group Console',
     adminKeyLbl: 'Enter your manager secret (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock console',
-    tabMembers: 'Members', tabMaster: 'Master quota', tabSnapshots: 'Usage snapshots', tabRules: 'Quotas & rules', tabNotify: 'Notifications', tabAudit: 'Integrity audit',
+    tabMembers: 'Members', tabMaster: 'Master quota', tabSnapshots: 'Usage snapshots', tabRules: 'Quotas & rules', tabNotify: 'Notifications', tabPrivacy: 'Access & privacy', tabAudit: 'Integrity audit',
     snapshotsHead: 'Weekly pool usage snapshots',
     snapshotsIntro: 'Automatically snapshots per-member Gemini & Claude pool shares before each weekly reset. Review past cycles or rebalance quotas from any week in one click.',
     addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Master (Family Manager)',
@@ -138,6 +154,18 @@ const I18N = {
     rulesNote: 'Follows Google Family Group rules (up to 6: 1 master + 5 members). Total share is 100%: pin custom % per member and unassigned members auto-inherit the remainder; set 0% for web-only members (e.g. Gemini Web / Google One) who do not share Antigravity quota — excluded from pool split and offline/coverage noise, while any Antigravity usage immediately flags over-quota. Limits auto-reset with the master weekly quota while usage history stays recorded.',
     secGeneralSync: 'General & sync',
     secAccessPrivacy: 'Access & privacy',
+    secCleanMode: 'Clean mode modules',
+    cleanModeHint: 'All small helper descriptions are hidden in Clean mode. Toggle which homepage modules stay visible below; members can switch between Clean and Full mode from the bottom-right dock.',
+    cmKpiMaster: 'Master subscription card',
+    cmKpiTotal: 'Family usage total card',
+    cmKpiQuota: 'Quota status card',
+    cmKpiCache: 'Cache & clients card',
+    cmRibbon: 'Member share ribbon',
+    cmChart: '24h / daily activity chart',
+    cmModels: 'Model usage breakdown',
+    cmBanners: 'Pending sync banner',
+    cmFooter: 'Footer bar',
+    savePrivacy: 'Save privacy & display',
     secPricing: 'Reference pricing',
     secUnit: 'sec',
     boardNameLbl: 'Board title', accessModeLbl: 'Board access',
@@ -188,6 +216,19 @@ const I18N = {
 
 let lang = localStorage.getItem('agf_lang') || (navigator.language?.startsWith('zh') ? 'zh' : 'en');
 let theme = localStorage.getItem('agf_theme') || 'light';
+let cleanMode = localStorage.getItem('agf_clean_mode') === '1';
+const DEFAULT_CLEAN_MODE_CFG = {
+  kpiMaster: true,
+  kpiTotal: false,
+  kpiQuota: false,
+  kpiCache: false,
+  ribbon: true,
+  chart: false,
+  models: false,
+  banners: false,
+  footer: false,
+};
+let cleanModeConfig = { ...DEFAULT_CLEAN_MODE_CFG };
 let period = 'today';
 let customFrom = '';
 let customTo = '';
@@ -216,6 +257,16 @@ let latestInviteUri = '';
 let adminMembersCache = [];
 let adminQuotaHistory = null;
 let adminSnapshotPoolFilter = 'all';
+let adminSnapshotViewMode = localStorage.getItem('agf_snap_view') === 'monthly' ? 'monthly' : 'weekly';
+let adminMonthlyGcMode = localStorage.getItem('agf_monthly_gc_mode') === 'weight_usd' ? 'weight_usd' : 'ratio';
+let adminMonthlyGcWeight = (() => {
+  const v = Number(localStorage.getItem('agf_monthly_gc_k'));
+  return Number.isFinite(v) && v >= 0.1 && v <= 100 ? Math.round(v * 100) / 100 : 6;
+})();
+let adminMonthlyPlanCost = 0;
+let adminMonthlyPlanCurrency = 'USD';
+let adminBillingResetDay = 1;
+let adminBillingDaySaveTimer = null;
 let adminPricingTable = [];
 let adminCustomPricing = {};
 let adminQuotaMultipliers = {};
@@ -387,11 +438,68 @@ function applyTheme() {
   const tb = document.getElementById('themeBtn');
   if (tb) {
     tb.innerHTML = theme === 'dark'
-      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8V5M12 19V21.2M4.8 4.8L6.4 6.4M17.6 17.6L19.2 19.2M2.8 12H5M19 12H21.2M4.8 19.2L6.4 17.6M17.6 6.4L19.2 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
-      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8A8.5 8.5 0 1 0 20.2 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8V5M12 19V21.2M4.8 4.8L6.4 6.4M17.6 17.6L19.2 19.2M2.8 12H5M19 12H21.2M4.8 19.2L6.4 17.6M17.6 6.4L19.2 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8A8.5 8.5 0 1 0 20.2 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    const themeTip = theme === 'dark'
+      ? (lang === 'zh' ? '切换浅色模式' : 'Light mode')
+      : (lang === 'zh' ? '切换深色模式' : 'Dark mode');
+    tb.setAttribute('data-tip', themeTip);
+    tb.title = themeTip;
+    tb.setAttribute('aria-label', themeTip);
   }
 }
 applyTheme();
+
+function normalizeClientCleanModeConfig(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const [k, def] of Object.entries(DEFAULT_CLEAN_MODE_CFG)) {
+    out[k] = typeof src[k] === 'boolean' ? src[k] : def;
+  }
+  return out;
+}
+
+function applyCleanMode() {
+  const root = document.documentElement;
+  root.dataset.cleanMode = cleanMode ? 'on' : 'off';
+  const cfg = normalizeClientCleanModeConfig(cleanModeConfig);
+  cleanModeConfig = cfg;
+  root.dataset.cmKpiMaster = cfg.kpiMaster ? 'show' : 'hide';
+  root.dataset.cmKpiTotal = cfg.kpiTotal ? 'show' : 'hide';
+  root.dataset.cmKpiQuota = cfg.kpiQuota ? 'show' : 'hide';
+  root.dataset.cmKpiCache = cfg.kpiCache ? 'show' : 'hide';
+  root.dataset.cmRibbon = cfg.ribbon ? 'show' : 'hide';
+  root.dataset.cmChart = cfg.chart ? 'show' : 'hide';
+  root.dataset.cmModels = cfg.models ? 'show' : 'hide';
+  root.dataset.cmBanners = cfg.banners ? 'show' : 'hide';
+  root.dataset.cmFooter = cfg.footer ? 'show' : 'hide';
+  const anyKpi = cfg.kpiMaster || cfg.kpiTotal;
+  const anyTelemetry = cfg.kpiQuota || cfg.kpiCache || cfg.chart || cfg.models;
+  root.dataset.cmAnyKpi = anyKpi ? 'show' : 'hide';
+  root.dataset.cmAnyTelemetry = anyTelemetry ? 'show' : 'hide';
+  const btn = document.getElementById('cleanModeBtn');
+  if (btn) {
+    btn.classList.toggle('is-active', cleanMode);
+    btn.setAttribute('aria-pressed', cleanMode ? 'true' : 'false');
+    const lbl = btn.querySelector('#cleanModeBtnLabel');
+    if (lbl) lbl.textContent = cleanMode ? (lang === 'zh' ? '完整' : 'Full') : (lang === 'zh' ? '清爽' : 'Clean');
+    const tip = cleanMode
+      ? (lang === 'zh' ? '清爽模式 · 点击切回完整模式' : 'Clean mode · Switch to full view')
+      : (lang === 'zh' ? '完整模式 · 点击切换为清爽模式' : 'Full mode · Switch to clean view');
+    btn.setAttribute('data-tip', tip);
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+    const svg = cleanMode
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M4 15v4a1 1 0 0 0 1 1h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M4 10H20M10 10V20" stroke="currentColor" stroke-width="1.6"/></svg>';
+    const sr = '<span class="sr-only" id="cleanModeBtnLabel">' + (cleanMode ? (lang === 'zh' ? '完整' : 'Full') : (lang === 'zh' ? '清爽' : 'Clean')) + '</span>';
+    btn.innerHTML = svg + sr;
+  }
+  if (typeof layoutShareLegend === 'function') {
+    requestAnimationFrame(() => layoutShareLegend());
+  }
+}
+applyCleanMode();
 
 const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
 const esc = (s) => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -463,7 +571,7 @@ async function copyText(str) {
 }
 
 function updateAdminHeaderTitle() {
-  const map = { members: 'tabMembers', master: 'tabMaster', snapshots: 'tabSnapshots', rules: 'tabRules', notify: 'tabNotify', audit: 'tabAudit' };
+  const map = { members: 'tabMembers', master: 'tabMaster', snapshots: 'tabSnapshots', rules: 'tabRules', notify: 'tabNotify', privacy: 'tabPrivacy', audit: 'tabAudit' };
   const el = document.getElementById('adminActiveTitle');
   if (el) el.textContent = hasAdminAuth() ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
 }
@@ -592,7 +700,25 @@ function mqHealthCls(pct) {
 
 function applyI18n() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.getElementById('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
+  const setDockTip = (id, label) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.setAttribute('data-tip', label);
+    el.title = label;
+    el.setAttribute('aria-label', label);
+  };
+  const langTip = lang === 'zh' ? '切换为 English' : 'Switch to 中文';
+  const langLbl = document.getElementById('langBtnLabel');
+  if (langLbl) langLbl.textContent = lang === 'zh' ? 'EN' : '中文';
+  setDockTip('langBtn', langTip);
+  setDockTip('guideBtn', t('guideBtn'));
+  setDockTip('exportCsvBtn', t('exportCsv'));
+  setDockTip('adminBtn', t('admin'));
+  const themeTip = theme === 'dark'
+    ? (lang === 'zh' ? '切换浅色模式' : 'Light mode')
+    : (lang === 'zh' ? '切换深色模式' : 'Dark mode');
+  setDockTip('themeBtn', themeTip);
+  applyCleanMode();
   document.querySelector('th.col-share').title = t('reportedShareHelp');
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.getAttribute('data-i18n');
@@ -713,7 +839,9 @@ function syncDisplayedVersion(ver) {
   if (badge) {
     badge.classList.toggle('has-update', hasUpdate);
     if (hasUpdate) {
-      badge.innerHTML = '<span class="ver-update-dot" aria-hidden="true"></span><span>v' + esc(clean) + ' → v' + esc(latest) + '</span>';
+      badge.innerHTML =
+        '<span class="ver-update-dot" aria-hidden="true"></span>' +
+        '<span><span class="ver-cur-from">v' + esc(clean) + ' → </span><span class="ver-up-arr">↑</span>v' + esc(latest) + '</span>';
       badge.title = lang === 'zh'
         ? '发现新版本 v' + latest + ' · 点击查看并更新部署'
         : 'Update available: v' + latest + ' · Click to upgrade';
