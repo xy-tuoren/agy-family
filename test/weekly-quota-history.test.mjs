@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { createSqliteAdapter } from '../packages/server-node/src/db-sqlite.mjs';
 import {
   computeInverseQuotaAllocation,
+  computeMonthlyPoolShares,
   createApp,
   pruneStaleRecords,
 } from '../packages/server-core/src/index.mjs';
@@ -907,4 +908,369 @@ test('weekly_pool_snapshots hardening: defers clock seal on tolerated future res
     `Veteran saver Carol (${gemAfterDave.suggestedQuotas[carol.member.id]}%) should receive more than post-cycle newcomer Dave (${gemAfterDave.suggestedQuotas[dave.member.id]}%)`,
   );
   assert.equal(gemAfterDave.suggestedQuotas[dave.member.id], 25);
+});
+
+test('computeMonthlyPoolShares: balances Gemini & Claude capacity/scarcity across multi-week months, handles idle-Gemini weeks, and serializes identically into browser JS', () => {
+  const activeMembers = [
+    { id: 'yao', name: '姚同学', color: '#3b7dd8', active: true },
+    { id: 'fang', name: '方木', color: '#8b5cf6', active: true },
+    { id: 'sakura', name: '樱川', color: '#f54e00', active: true },
+    { id: 'joozo', name: 'Joozo', color: '#1f8a65', active: true },
+    { id: 'claire', name: 'Claire', color: '#0891b2', active: true },
+    { id: 'web0', name: 'WebOnly', color: '#94a3b8', active: true, quota_pct: 0, is_auto_quota: false },
+  ];
+
+  // Build two December 2026 episodes (including a Dec 28 - Jan 4 boundary cycle whose midpoint Dec 31 lands in 2026-12)
+  // plus one November 2026 sealed episode where Gemini was nearly idle (2%) and Claude was 80% used.
+  const mkPool = (consumedPct, rows) => ({
+    available: true,
+    kind: 'snapshot',
+    isRelativeOnly: false,
+    consumedPct,
+    attributedConsumedPct: consumedPct,
+    members: rows,
+    byMember: Object.fromEntries(rows.map((r) => [r.id, r])),
+  });
+
+  const decEpLive = {
+    id: 'current',
+    isCurrent: true,
+    kind: 'current',
+    planTier: 'Google AI Ultra',
+    windowStartMs: Date.UTC(2026, 11, 28, 0, 0, 0),
+    windowEndMs: Date.UTC(2027, 0, 4, 0, 0, 0), // midpoint Dec 31 12:00 UTC -> 2026-12
+    pools: {
+      gemini: mkPool(39.7, [
+        { id: 'yao', name: '姚同学', poolUsedPct: 14.9, usd: 112.7, weightUsd: 112.7, tokens: 356_210_000, steps: 1270, active: true },
+        { id: 'fang', name: '方木', poolUsedPct: 9.2, usd: 80.0, weightUsd: 80.0, tokens: 300_000_000, steps: 1200, active: true },
+        { id: 'joozo', name: 'Joozo', poolUsedPct: 6.1, usd: 18.0, weightUsd: 36.0, tokens: 40_000_000, steps: 200, active: true },
+        { id: 'claire', name: 'Claire', poolUsedPct: 6.0, usd: 2.0, weightUsd: 2.0, tokens: 45_000_000, steps: 120, active: true },
+        { id: 'sakura', name: '樱川', poolUsedPct: 3.5, usd: 36.5, weightUsd: 36.5, tokens: 26_550_000, steps: 183, active: true },
+      ]),
+      thirdParty: mkPool(100, [
+        { id: 'claire', name: 'Claire', poolUsedPct: 40.0, usd: 12.67, weightUsd: 12.67, tokens: 10_070_000, steps: 76, active: true },
+        { id: 'fang', name: '方木', poolUsedPct: 39.8, usd: 16.72, weightUsd: 16.72, tokens: 34_140_000, steps: 262, active: true },
+        { id: 'joozo', name: 'Joozo', poolUsedPct: 20.2, usd: 7.38, weightUsd: 7.38, tokens: 10_680_000, steps: 56, active: true },
+      ]),
+    },
+    total: { available: true },
+  };
+
+  const decEpPrev = {
+    id: 'snap:dec14',
+    isCurrent: false,
+    kind: 'snapshot',
+    planTier: 'Google AI Ultra',
+    windowStartMs: Date.UTC(2026, 11, 7, 0, 0, 0),
+    windowEndMs: Date.UTC(2026, 11, 14, 0, 0, 0),
+    pools: {
+      gemini: mkPool(39.7, [
+        { id: 'yao', name: '姚同学', poolUsedPct: 14.9, usd: 112.7, weightUsd: 112.7, tokens: 356_210_000, steps: 1270, active: true },
+        { id: 'fang', name: '方木', poolUsedPct: 9.2, usd: 80.0, weightUsd: 80.0, tokens: 300_000_000, steps: 1200, active: true },
+        { id: 'joozo', name: 'Joozo', poolUsedPct: 6.1, usd: 18.0, weightUsd: 36.0, tokens: 40_000_000, steps: 200, active: true },
+        { id: 'claire', name: 'Claire', poolUsedPct: 6.0, usd: 2.0, weightUsd: 2.0, tokens: 45_000_000, steps: 120, active: true },
+        { id: 'sakura', name: '樱川', poolUsedPct: 3.5, usd: 36.5, weightUsd: 36.5, tokens: 26_550_000, steps: 183, active: true },
+      ]),
+      thirdParty: mkPool(100, [
+        { id: 'claire', name: 'Claire', poolUsedPct: 40.0, usd: 12.67, weightUsd: 12.67, tokens: 10_070_000, steps: 76, active: true },
+        { id: 'fang', name: '方木', poolUsedPct: 39.8, usd: 16.72, weightUsd: 16.72, tokens: 34_140_000, steps: 262, active: true },
+        { id: 'joozo', name: 'Joozo', poolUsedPct: 20.2, usd: 7.38, weightUsd: 7.38, tokens: 10_680_000, steps: 56, active: true },
+      ]),
+    },
+    total: { available: true },
+  };
+
+  // November episode: Gemini nearly idle (2% by yao), Claude heavily used (80% by claire), plus retired member old_tom
+  const novEp = {
+    id: 'snap:nov23',
+    isCurrent: false,
+    kind: 'snapshot',
+    planTier: 'Google AI Ultra',
+    windowStartMs: Date.UTC(2026, 10, 16, 0, 0, 0),
+    windowEndMs: Date.UTC(2026, 10, 23, 0, 0, 0),
+    pools: {
+      gemini: mkPool(2, [
+        { id: 'yao', name: '姚同学', poolUsedPct: 2, usd: 12, weightUsd: 12, tokens: 20_000_000, steps: 80, active: true },
+        { id: 'sakura', name: '樱川', poolUsedPct: 0, usd: 0, weightUsd: 0, tokens: 0, steps: 0, active: true, neutral: true },
+      ]),
+      thirdParty: mkPool(90, [
+        { id: 'claire', name: 'Claire', poolUsedPct: 80, usd: 25, weightUsd: 25, tokens: 30_000_000, steps: 150, active: true },
+        { id: 'old_tom', name: 'OldTom', poolUsedPct: 10, usd: 3, weightUsd: 3, tokens: 4_000_000, steps: 20, active: false },
+        { id: 'sakura', name: '樱川', poolUsedPct: 0, usd: 0, weightUsd: 0, tokens: 0, steps: 0, active: true, neutral: true },
+      ]),
+    },
+    total: { available: true },
+  };
+
+  const episodes = [decEpLive, decEpPrev, novEp];
+
+  // 1. Default K = 6 (G:C = 6:1, ~85.7% : 14.3% full-pool equivalence)
+  const resK6 = computeMonthlyPoolShares(episodes, {
+    mode: 'ratio',
+    geminiWeight: 6,
+    timezoneOffsetMin: 480,
+    activeMembers,
+    monthlyPlanCost: 250,
+  });
+  assert.equal(resK6.fullPoolGeminiSharePct, 85.7);
+  assert.equal(resK6.fullPoolClaudeSharePct, 14.3);
+  assert.equal(resK6.months.length, 2);
+  assert.equal(resK6.months[0].monthKey, '2026-12');
+  assert.equal(resK6.months[0].cycleCount, 2);
+  assert.equal(resK6.months[0].hasCurrent, true);
+  assert.equal(resK6.months[0].geminiPoolConsumedPct, 79.4);
+  assert.equal(resK6.months[0].claudePoolConsumedPct, 200);
+
+  const decById = Object.fromEntries(resK6.months[0].members.map((m) => [m.id, m]));
+  const decSum = Math.round(resK6.months[0].members.reduce((s, m) => s + m.combinedSharePct, 0) * 10) / 10;
+  assert.equal(decSum, 100);
+  assert.equal(decById.yao.geminiUsedPct, 29.8);
+  assert.equal(decById.claire.claudeUsedPct, 80);
+  assert.equal(decById.web0.combinedSharePct, 0);
+  assert.equal(decById.web0.isZeroQuota, true);
+  // Under K = 6: fang (28.1%) > yao (26.4%) > claire (22.5%) > joozo (16.8%) > sakura (6.2%)
+  assert.deepEqual(
+    {
+      fang: decById.fang.combinedSharePct,
+      yao: decById.yao.combinedSharePct,
+      claire: decById.claire.combinedSharePct,
+      joozo: decById.joozo.combinedSharePct,
+      sakura: decById.sakura.combinedSharePct,
+    },
+    { fang: 28.1, yao: 26.4, claire: 22.5, joozo: 16.8, sakura: 6.2 },
+  );
+  const planSplitSum = Math.round(resK6.months[0].members.reduce((s, m) => s + (m.planCostShare || 0), 0) * 100) / 100;
+  assert.ok(Math.abs(planSplitSum - 250) <= 0.05);
+
+  // Compare with naive 1:1 (K = 1), where Claire (32.9%) would unfairly jump ahead of heavy Gemini user Yao (10.7%)
+  const resK1 = computeMonthlyPoolShares(episodes, { mode: 'ratio', geminiWeight: 1, activeMembers });
+  const decK1 = Object.fromEntries(resK1.months[0].members.map((m) => [m.id, m]));
+  assert.ok(decK1.claire.combinedSharePct > decK1.yao.combinedSharePct * 3);
+  assert.ok(decById.yao.combinedSharePct > decById.claire.combinedSharePct);
+
+  // 2. Weighted USD mode honors quota-weighted USD (Joozo's 2x Carbon weightUsd = 86.76 vs display usd = 50.76)
+  const resUsd = computeMonthlyPoolShares(episodes, { mode: 'weight_usd', activeMembers });
+  const decUsd = Object.fromEntries(resUsd.months[0].members.map((m) => [m.id, m]));
+  assert.equal(
+    Math.round(resUsd.months[0].members.reduce((s, m) => s + m.combinedSharePct, 0) * 10) / 10,
+    100,
+  );
+  assert.ok(decUsd.joozo.combinedSharePct > decUsd.claire.combinedSharePct * 2);
+
+  // 3. November idle-Gemini check: Yao used 2% G (score 12), Claire 80% C (score 80), OldTom 10% C (score 10) -> total 102
+  // Yao gets 11.8% (NOT 85%!), retired OldTom is preserved (9.8%), and post-Nov newcomer Sakura (neutral: true) is omitted
+  const nov = resK6.months[1];
+  assert.equal(nov.monthKey, '2026-11');
+  const novById = Object.fromEntries(nov.members.map((m) => [m.id, m]));
+  assert.equal(Math.round(nov.members.reduce((s, m) => s + m.combinedSharePct, 0) * 10) / 10, 100);
+  assert.equal(novById.yao.combinedSharePct, 11.8);
+  assert.equal(novById.claire.combinedSharePct, 78.4);
+  assert.equal(novById.old_tom.combinedSharePct, 9.8);
+  assert.equal(novById.old_tom.active, false);
+  assert.equal(novById.sakura, undefined, 'Post-month newcomer marked neutral across all November pools should be omitted');
+
+  // 3b. Paid billing day (`billingDay: 16`): groups Nov 16-23 and Dec 7-14 into [11/16, 12/16),
+  // while Dec 28 - Jan 4 belongs to [12/16, 01/16).
+  const resDay16 = computeMonthlyPoolShares(episodes, {
+    mode: 'ratio',
+    geminiWeight: 6,
+    billingDay: 16,
+    timezoneOffsetMin: 480,
+    activeMembers,
+  });
+  assert.equal(resDay16.billingDay, 16);
+  assert.equal(resDay16.months.length, 2);
+  assert.equal(resDay16.months[0].monthKey, '2026-12-16');
+  assert.equal(resDay16.months[0].cycleCount, 1);
+  assert.equal(resDay16.months[1].monthKey, '2026-11-16');
+  assert.equal(resDay16.months[1].cycleCount, 2);
+
+  // 4. Verify dashboard HTML/JS bundle includes monthly UI controls, zero text-overflow: ellipsis, and identical serialized function
+  const html = renderDashboardHtml({ boardTitle: 'Monthly Share UI Test' });
+  const js = renderDashboardJs();
+  assert.doesNotMatch(html, /text-overflow\s*:\s*ellipsis/i);
+  assert.ok(html.includes('id="adminSnapshotsViewTabs"'));
+  assert.ok(html.includes('id="adminMonthlyWeightBar"'));
+  assert.ok(js.includes('data-snap-view'));
+  assert.ok(js.includes('data-mo-preset'));
+  assert.ok(js.includes('monthlyCustomKInput'));
+  assert.ok(js.includes('monthlyBillingDayInput'));
+  assert.ok(js.includes('fmtBillingCycleWindow'));
+  assert.ok(!js.includes('ep.planTier ? \'<span class="mq-tier-pill">'));
+  assert.ok(!js.includes('mo.planTier ? \'<span class="mq-tier-pill">'));
+
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    new vm.Script(m[1]);
+  }
+  new vm.Script(js);
+
+  const fnMatch = js.match(/const computeMonthlyPoolShares = (function computeMonthlyPoolShares[\s\S]*?\n\});/);
+  assert.ok(fnMatch, 'Serialized computeMonthlyPoolShares must be present in dashboard JS bundle');
+  const browserMonthlyFn = vm.runInNewContext(`(${fnMatch[1]})`);
+  const browserOut = JSON.parse(
+    JSON.stringify(
+      browserMonthlyFn(episodes, {
+        mode: 'ratio',
+        geminiWeight: 6,
+        timezoneOffsetMin: 480,
+        activeMembers,
+        monthlyPlanCost: 250,
+      }),
+    ),
+  );
+  assert.deepEqual(browserOut, JSON.parse(JSON.stringify(resK6)));
+});
+
+test('weekly_pool_snapshots: mid-cycle resets under the same cycle_reset_at bank prior segments and accumulate totals without overwriting or double-counting', async (t) => {
+  const { recordWeeklyPoolSnapshots } = await import('../packages/server-core/src/weekly-snapshots.mjs');
+  const db = createSqliteAdapter(':memory:');
+  t.after(() => db.close());
+
+  const { ensureSchemaVersioned } = await import('../packages/server-core/src/schema.mjs');
+  await ensureSchemaVersioned(db);
+
+  const resetAt = Date.UTC(2026, 11, 30, 1, 25, 34); // 12/30 09:25 CST
+  const start1 = Date.UTC(2026, 11, 23, 1, 25, 34);  // 12/23 09:25 CST
+  const start2 = Date.UTC(2026, 11, 28, 18, 43, 53); // 12/29 02:43 CST (mid-cycle reset #1)
+  const start3 = Date.UTC(2026, 11, 29, 12, 0, 0);   // 12/29 20:00 CST (mid-cycle reset #2)
+
+  const mkBoard = ({ cycleStartMs, remainingPct, consumedPct, observedAt, alice, bob }) => ({
+    summary: {
+      quotaMode: 'subscription',
+      subscriptionPools: {
+        gemini: {
+          available: true,
+          resetAt,
+          cycleStartMs,
+          remainingPct,
+          consumedPct,
+          attributedConsumedPct: consumedPct,
+          unattributedPct: 0,
+          pendingCoveragePct: 0,
+          observedAt,
+        },
+      },
+    },
+    masterSubscriptionQuota: { planTier: 'Google AI Ultra', windowVerified: { 'gemini-weekly': true } },
+    members: [
+      { id: 'alice', name: 'Alice', quotaPct: 50, subscriptionUsage: { gemini: alice } },
+      { id: 'bob', name: 'Bob', quotaPct: 50, subscriptionUsage: { gemini: bob } },
+    ],
+  });
+
+  // Segment 1: Alice 40%, Bob 20% (total 60%, $600, 600M tokens, 3000 steps)
+  await recordWeeklyPoolSnapshots(db, mkBoard({
+    cycleStartMs: start1,
+    remainingPct: 40,
+    consumedPct: 60,
+    observedAt: start1 + 2 * DAY_MS,
+    alice: { memberUsd: 400, memberDisplayUsd: 400, memberTokens: 400_000_000, memberSteps: 2000, memberPoolPct: 40, quotaPct: 50 },
+    bob: { memberUsd: 200, memberDisplayUsd: 200, memberTokens: 200_000_000, memberSteps: 1000, memberPoolPct: 20, quotaPct: 50 },
+  }), { now: start1 + 2 * DAY_MS });
+
+  // Segment 2 (mid-cycle reset #1): live segment grows across two syncs — must bank seg1 ONCE and never double-count
+  await recordWeeklyPoolSnapshots(db, mkBoard({
+    cycleStartMs: start2,
+    remainingPct: 90,
+    consumedPct: 10,
+    observedAt: start2 + HOUR_MS,
+    alice: { memberUsd: 50, memberDisplayUsd: 50, memberTokens: 50_000_000, memberSteps: 250, memberPoolPct: 5, quotaPct: 50 },
+    bob: { memberUsd: 50, memberDisplayUsd: 50, memberTokens: 50_000_000, memberSteps: 250, memberPoolPct: 5, quotaPct: 50 },
+  }), { now: start2 + HOUR_MS });
+
+  await recordWeeklyPoolSnapshots(db, mkBoard({
+    cycleStartMs: start2,
+    remainingPct: 75,
+    consumedPct: 25,
+    observedAt: start2 + 3 * HOUR_MS,
+    alice: { memberUsd: 100, memberDisplayUsd: 100, memberTokens: 100_000_000, memberSteps: 500, memberPoolPct: 10, quotaPct: 50 },
+    bob: { memberUsd: 150, memberDisplayUsd: 150, memberTokens: 150_000_000, memberSteps: 750, memberPoolPct: 15, quotaPct: 50 },
+  }), { now: start2 + 3 * HOUR_MS });
+
+  let snap = await db.get("SELECT * FROM weekly_pool_snapshots WHERE pool = 'gemini'");
+  assert.equal(snap.cycle_start_ms, start1, 'Must keep original earliest cycle_start_ms');
+  assert.equal(snap.remaining_pct, 75);
+  assert.equal(snap.consumed_pct, 85); // 60 + 25
+  assert.equal(snap.total_usd, 850);   // 600 + 250
+  assert.equal(snap.total_tokens, 850_000_000);
+  assert.equal(snap.total_steps, 4250);
+
+  // Segment 3 (mid-cycle reset #2): banks seg2 and adds seg3 (20%, $200)
+  await recordWeeklyPoolSnapshots(db, mkBoard({
+    cycleStartMs: start3,
+    remainingPct: 80,
+    consumedPct: 20,
+    observedAt: start3 + 2 * HOUR_MS,
+    alice: { memberUsd: 200, memberDisplayUsd: 200, memberTokens: 200_000_000, memberSteps: 1000, memberPoolPct: 20, quotaPct: 50 },
+    bob: { memberUsd: 0, memberDisplayUsd: 0, memberTokens: 0, memberSteps: 0, memberPoolPct: 0, quotaPct: 50 },
+  }), { now: start3 + 2 * HOUR_MS });
+
+  snap = await db.get("SELECT * FROM weekly_pool_snapshots WHERE pool = 'gemini'");
+  assert.equal(snap.cycle_start_ms, start1);
+  assert.equal(snap.remaining_pct, 80);
+  assert.equal(snap.consumed_pct, 105); // 60 + 25 + 20
+  assert.equal(snap.total_usd, 1050);   // 600 + 250 + 200
+  assert.equal(snap.total_tokens, 1_050_000_000);
+  assert.equal(snap.total_steps, 5250);
+  const shares = JSON.parse(snap.member_shares_json);
+  assert.equal(shares.find((s) => s.id === 'alice').poolUsedPct, 70); // 40 + 10 + 20
+  assert.equal(shares.find((s) => s.id === 'bob').poolUsedPct, 35);   // 20 + 15 + 0
+  assert.equal(JSON.parse(snap.segments_json).banked.length, 2);
+
+  // Verify buildAdminQuotaHistory exposes segmentCount = 3 on live & sealed pools,
+  // normalizes inverse suggestedQuotas per pool (not 3x inflated), and dashboard JS compiles cleanly
+  const { buildAdminQuotaHistory } = await import('../packages/server-core/src/weekly-snapshots.mjs');
+  const activeMembers = [
+    { id: 'alice', name: 'Alice', active: 1, quota_pct: 50, created_at: start1 - DAY_MS },
+    { id: 'bob', name: 'Bob', active: 1, quota_pct: 50, created_at: start1 - DAY_MS },
+  ];
+  const liveHist = buildAdminQuotaHistory({
+    snapshotRows: [snap],
+    activeMembers,
+    board: mkBoard({
+      cycleStartMs: start3,
+      remainingPct: 80,
+      consumedPct: 20,
+      observedAt: start3 + 2 * HOUR_MS,
+      alice: { memberUsd: 200, memberDisplayUsd: 200, memberTokens: 200_000_000, memberSteps: 1000, memberPoolPct: 20, quotaPct: 50 },
+      bob: { memberUsd: 0, memberDisplayUsd: 0, memberTokens: 0, memberSteps: 0, memberPoolPct: 0, quotaPct: 50 },
+    }),
+    now: start3 + 2 * HOUR_MS,
+  });
+  assert.equal(liveHist.periods.current.pools.gemini.segmentCount, 3);
+  assert.equal(liveHist.periods.current.pools.gemini.consumedPct, 105);
+  assert.equal(liveHist.periods.current.pools.gemini.byMember.alice.poolUsedPct, 70);
+  // Normalized per-pool usage: Alice 70/3 = 23.33%, Bob 35/3 = 11.67% -> avg 17.5% -> Alice ~44.2%, Bob ~55.8%
+  assert.equal(liveHist.periods.current.pools.gemini.suggestedQuotas.alice, 44.2);
+  assert.equal(liveHist.periods.current.pools.gemini.suggestedQuotas.bob, 55.8);
+
+  const sealedHist = buildAdminQuotaHistory({
+    snapshotRows: [{ ...snap, sealed_at: resetAt }],
+    activeMembers,
+    now: resetAt + HOUR_MS,
+  });
+  assert.equal(sealedHist.periods.previous.pools.gemini.segmentCount, 3);
+  assert.equal(sealedHist.periods.previous.pools.gemini.consumedPct, 105);
+  assert.equal(sealedHist.periods.previous.pools.gemini.suggestedQuotas.alice, 44.2);
+  assert.equal(sealedHist.periods.previous.pools.gemini.suggestedQuotas.bob, 55.8);
+
+  const monthlyX = computeMonthlyPoolShares(liveHist.episodes, {
+    mode: 'ratio',
+    geminiWeight: 6,
+    timezoneOffsetMin: 480,
+    activeMembers,
+  });
+  assert.equal(monthlyX.months[0].planScale, 20);
+  assert.equal(monthlyX.months[0].geminiPoolSegments, 3);
+  assert.equal(monthlyX.months[0].geminiCapacityX, 60);    // 3 * 20x
+  assert.equal(monthlyX.months[0].geminiPoolConsumedX, 21); // 105% of 20x = 21x
+  const aliceMo = monthlyX.months[0].members.find((m) => m.id === 'alice');
+  const bobMo = monthlyX.months[0].members.find((m) => m.id === 'bob');
+  assert.equal(aliceMo.geminiUsedX, 14); // 70% of 20x = 14x
+  assert.equal(bobMo.geminiUsedX, 7);    // 35% of 20x = 7x
+
+  const js = renderDashboardJs();
+  assert.ok(js.includes('function resolvePlanPoolScale'));
+  assert.ok(js.includes('function fmtPoolX'));
+  new vm.Script(js);
 });
